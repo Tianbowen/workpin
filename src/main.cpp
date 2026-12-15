@@ -50,8 +50,8 @@ enum StrId : int {
   StrApp, StrPin, StrLock, StrLang, StrSearch,
   StrAll, StrOpen, StrDoing, StrPaused, StrDone, StrChanged,
   StrAdd, StrRename, StrDelete, StrCopy,
-  StrAddTheme, StrEmpty, StrNoMatch,
-  StrTitle, StrBody, StrSelect,
+  StrAddTheme, StrCollapseAll, StrExpandAll, StrEmpty, StrNoMatch,
+  StrTitle, StrBody, StrFolder, StrOpenFolder, StrChooseFolder, StrSelect,
   StrConfirmMsg, StrCancel,
   StrNewTheme, StrNewProject, StrNewWork,
   StrDoneSection, StrUntitled,
@@ -64,8 +64,8 @@ const wchar_t* kStr[2][StrCount] = {
     L"workpin", L"置顶", L"锁定", L"中文", L"搜索",
     L"全部", L"未完成", L"进行中", L"暂停", L"完成", L"有变更",
     L"添加子项", L"重命名", L"删除", L"复制标题",
-    L"添加主题", L"还没有主题", L"没有符合条件的条目",
-    L"标题", L"正文", L"选择一项以查看和编辑",
+    L"添加主题", L"全部折叠", L"全部展开", L"还没有主题", L"没有符合条件的条目",
+    L"标题", L"正文", L"文件夹", L"打开文件夹", L"选择文件夹", L"选择一项以查看和编辑",
     L"此项包含子项，确定删除？", L"取消",
     L"新主题", L"新项目", L"新工作",
     L"完成 (%d)", L"无标题",
@@ -75,8 +75,8 @@ const wchar_t* kStr[2][StrCount] = {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
     L"All", L"Open", L"Doing", L"Paused", L"Done", L"Changed",
     L"Add child", L"Rename", L"Delete", L"Copy title",
-    L"Add theme", L"No themes yet", L"Nothing matches",
-    L"Title", L"Notes", L"Select an item to view and edit",
+    L"Add theme", L"Collapse all", L"Expand all", L"No themes yet", L"Nothing matches",
+    L"Title", L"Notes", L"Folder", L"Open folder", L"Choose folder", L"Select an item to view and edit",
     L"This item has children. Delete it?", L"Cancel",
     L"New theme", L"New project", L"New work",
     L"Done (%d)", L"Untitled",
@@ -95,6 +95,7 @@ struct Node {
   uint64_t viewed = 0;
   std::wstring title;
   std::wstring body;
+  std::wstring folder;
   bool show = false;
 };
 
@@ -109,7 +110,7 @@ struct Row {
 
 enum class HitKind : uint8_t {
   None, Row, Title, Arrow, Status, Add, Rename, Del, Head,
-  Empty, LangBtn, FilterBtn, PinBtn, LockBtn, NewTheme
+  Empty, LangBtn, FilterBtn, PinBtn, LockBtn, NewTheme, CollapseAll, ExpandAll, Folder, FolderBtn
 };
 
 struct Hit {
@@ -128,6 +129,8 @@ struct Geom {
   RECT ren{};
   RECT del{};
   RECT dot{};
+  RECT folder{};
+  bool hasFolder = false;
   bool hasArrow = false;
   bool hasAdd = false;
   bool changed = false;
@@ -138,12 +141,17 @@ struct Layout {
   RECT pin{};
   RECT lock{};
   RECT addTheme{};
+  RECT collapseAll{};
+  RECT expandAll{};
   RECT lang{};
   RECT search{};
   RECT filter{};
   RECT emptyBtn{};
   RECT titleLbl{};
   RECT titleEd{};
+  RECT folderLbl{};
+  RECT folderEd{};
+  RECT folderBtn{};
   RECT bodyLbl{};
   RECT bodyEd{};
   RECT scroll{};
@@ -165,6 +173,7 @@ struct App {
   HWND hwnd = nullptr;
   HWND search = nullptr;
   HWND titleEd = nullptr;
+  HWND folderEd = nullptr;
   HWND bodyEd = nullptr;
   HWND renameEd = nullptr;
   HWND scroll = nullptr;
@@ -616,7 +625,8 @@ bool Save() {
   t += L"# parent 为空表示没有父节点。sort 是同一 parent 内的顺序。\r\n";
   t += L"# collapsed、topmost、locked、startup：0 关，1 开。lang：zh 或 en。\r\n";
   t += L"# updated、viewed 为 Unix 时间毫秒。window 为 x,y,w,h。\r\n";
-  t += L"# title 和 body 写在一行里：换行写成 \\n，反斜杠写成 \\\\。\r\n";
+  t += L"# title、body、folder 写在一行里：换行写成 \\n，反斜杠写成 \\\\。\r\n";
+  t += L"# folder 是可打开的文件夹路径，可以为空。\r\n";
   t += L"# Settings end at the first ---. Each later block is one record.\r\n";
   wchar_t b[128];
   swprintf_s(b, L"lang=%s\r\n", g.lang == Lang::En ? L"en" : L"zh");
@@ -660,6 +670,7 @@ bool Save() {
     swprintf_s(b, L"viewed=%llu\r\n", static_cast<unsigned long long>(n.viewed));
     t += b;
     t += L"body=" + Escape(n.body) + L"\r\n";
+    t += L"folder=" + Escape(n.folder) + L"\r\n";
   }
   std::string bytes = "\xEF\xBB\xBF";
   bytes += WideToUtf8(t);
@@ -776,6 +787,7 @@ void Load() {
       else if (key == L"updated") rec.updated = _wcstoui64(v.c_str(), nullptr, 10);
       else if (key == L"viewed") rec.viewed = _wcstoui64(v.c_str(), nullptr, 10);
       else if (key == L"body") rec.body = Unescape(val);
+      else if (key == L"folder") rec.folder = Unescape(val);
     }
   }
   if (!settings) commit();
@@ -828,6 +840,7 @@ void CreateFontForDpi() {
   };
   apply(g.search);
   apply(g.titleEd);
+  apply(g.folderEd);
   apply(g.bodyEd);
   apply(g.renameEd);
 }
@@ -886,7 +899,9 @@ void CalcLayout() {
   int icon = S(28);
   g.lay.lock = R(W - pad - icon, y1, icon, icon);
   g.lay.pin = R(g.lay.lock.left - S(4) - icon, y1, icon, icon);
-  g.lay.addTheme = R(g.lay.pin.left - S(4) - icon, y1, icon, icon);
+  g.lay.expandAll = R(g.lay.pin.left - S(4) - icon, y1, icon, icon);
+  g.lay.collapseAll = R(g.lay.expandAll.left - S(4) - icon, y1, icon, icon);
+  g.lay.addTheme = R(g.lay.collapseAll.left - S(4) - icon, y1, icon, icon);
 
   int y2 = y1 + btnH + S(8);
   int langW = TextW(dc, Tr(StrLang)) + S(20);
@@ -903,10 +918,10 @@ void CalcLayout() {
   g.lay.search = R(sx, y2, sw, btnH);
   g.lay.treeTop = y2 + btnH + S(8);
 
-  int detailH = S(196);
+  int detailH = S(236);
   int minTree = S(72);
   if (H - g.lay.treeTop - detailH < minTree) {
-    detailH = Max(S(140), H - g.lay.treeTop - minTree);
+    detailH = Max(S(210), H - g.lay.treeTop - minTree);
   }
   g.lay.detailTop = H - detailH;
   g.lay.treeBot = g.lay.detailTop;
@@ -921,8 +936,14 @@ void CalcLayout() {
   int y = g.lay.detailTop + S(10);
   int innerW = Max(S(40), W - pad * 2);
   g.lay.titleLbl = R(x, y, innerW, S(16));
-  y += S(18);
+  y += S(16);
   g.lay.titleEd = R(x, y, innerW, S(26));
+  y += S(30);
+  g.lay.folderLbl = R(x, y, innerW, S(16));
+  y += S(16);
+  int folderBtn = S(26);
+  g.lay.folderEd = R(x, y, Max(S(40), innerW - folderBtn - S(6)), S(26));
+  g.lay.folderBtn = R(g.lay.folderEd.right + S(6), y, folderBtn, S(26));
   y += S(32);
   g.lay.bodyLbl = R(x, y, innerW, S(16));
   y += S(18);
@@ -986,12 +1007,15 @@ void PlaceChildren() {
   }
   bool show = g.sel != 0 && Find(g.sel) != nullptr;
   ShowWindow(g.titleEd, show ? SW_SHOW : SW_HIDE);
+  ShowWindow(g.folderEd, show ? SW_SHOW : SW_HIDE);
   ShowWindow(g.bodyEd, show ? SW_SHOW : SW_HIDE);
   if (show) {
     RECT t = g.lay.titleEd;
+    RECT f = g.lay.folderEd;
     RECT b = g.lay.bodyEd;
     int px = S(8);
     MoveWindow(g.titleEd, t.left + px, t.top, Max(1, t.right - t.left - px * 2), Max(1, t.bottom - t.top), TRUE);
+    MoveWindow(g.folderEd, f.left + px, f.top, Max(1, f.right - f.left - px * 2), Max(1, f.bottom - f.top), TRUE);
     MoveWindow(g.bodyEd, b.left + px, b.top + S(2), Max(1, b.right - b.left - px * 2),
                Max(1, b.bottom - b.top - S(4)), TRUE);
   }
@@ -1074,6 +1098,13 @@ Geom GeomOf(HDC dc, int idx) {
     gm.dot = R(cluster - d, top + (rowH - d) / 2, d, d);
     cluster -= S(16);
   }
+  gm.hasFolder = !n->folder.empty();
+  if (gm.hasFolder) {
+    int w = S(24);
+    int by = top + (rowH - w) / 2;
+    gm.folder = R(cluster - w, by, w, w);
+    cluster -= w + S(2);
+  }
   bool hover = g.hotRow == idx && !g.dragging;
   gm.hasAdd = hover && n->kind != Kind::Work;
   if (hover) {
@@ -1142,10 +1173,17 @@ int RowIndexAt(POINT pt) {
 
 Hit HitTest(POINT pt) {
   Hit h{};
+  if (g.lay.folderBtn.bottom > g.lay.folderBtn.top && PtInRect(&g.lay.folderBtn, pt) &&
+      g.sel && Find(g.sel)) {
+    h.kind = HitKind::FolderBtn;
+    return h;
+  }
   if (g.lay.addTheme.bottom > g.lay.addTheme.top && PtInRect(&g.lay.addTheme, pt)) {
     h.kind = HitKind::NewTheme;
     return h;
   }
+  if (PtInRect(&g.lay.collapseAll, pt)) { h.kind = HitKind::CollapseAll; return h; }
+  if (PtInRect(&g.lay.expandAll, pt)) { h.kind = HitKind::ExpandAll; return h; }
   if (PtInRect(&g.lay.pin, pt)) { h.kind = HitKind::PinBtn; return h; }
   if (PtInRect(&g.lay.lock, pt)) { h.kind = HitKind::LockBtn; return h; }
   if (PtInRect(&g.lay.lang, pt)) { h.kind = HitKind::LangBtn; return h; }
@@ -1167,6 +1205,7 @@ Hit HitTest(POINT pt) {
   if (gm.hasAdd && PtInRect(&gm.add, pt)) { h.kind = HitKind::Add; return h; }
   if (gm.ren.right > gm.ren.left && PtInRect(&gm.ren, pt)) { h.kind = HitKind::Rename; return h; }
   if (gm.del.right > gm.del.left && PtInRect(&gm.del, pt)) { h.kind = HitKind::Del; return h; }
+  if (gm.hasFolder && PtInRect(&gm.folder, pt)) { h.kind = HitKind::Folder; return h; }
   if (gm.hasArrow && PtInRect(&gm.arrow, pt)) { h.kind = HitKind::Arrow; return h; }
   if (PtInRect(&gm.status, pt)) { h.kind = HitKind::Status; return h; }
   if (PtInRect(&gm.title, pt)) { h.kind = HitKind::Title; return h; }
@@ -1179,9 +1218,11 @@ void LoadDetail() {
   Node* n = Find(g.sel);
   if (!n) {
     SetWindowTextW(g.titleEd, L"");
+    SetWindowTextW(g.folderEd, L"");
     SetWindowTextW(g.bodyEd, L"");
   } else {
     SetWindowTextW(g.titleEd, n->title.c_str());
+    SetWindowTextW(g.folderEd, n->folder.c_str());
     std::wstring body = ToCrlf(n->body);
     SetWindowTextW(g.bodyEd, body.c_str());
   }
@@ -1192,13 +1233,15 @@ void LoadDetail() {
 void CommitDetail() {
   if (g.suppress || g.committing || !g.sel) return;
   Node* n = Find(g.sel);
-  if (!n || !g.titleEd || !g.bodyEd) return;
+  if (!n || !g.titleEd || !g.bodyEd || !g.folderEd) return;
   std::wstring t = GetWinText(g.titleEd);
   std::wstring b = FromCrlf(GetWinText(g.bodyEd));
-  if (t == n->title && b == n->body) return;
+  std::wstring folder = GetWinText(g.folderEd);
+  if (t == n->title && b == n->body && folder == n->folder) return;
   g.committing = true;
   n->title = std::move(t);
   n->body = std::move(b);
+  n->folder = std::move(folder);
   n->updated = NowMs();
   Save();
   Rebuild();
@@ -1575,6 +1618,20 @@ void CycleStatus(uint32_t id) {
   InvalidateAll();
 }
 
+void SetAllCollapsed(bool collapsed) {
+  bool changed = false;
+  for (auto& n : g.nodes) {
+    if (!HasChild(n.id) || n.collapsed == collapsed) continue;
+    n.collapsed = collapsed;
+    changed = true;
+  }
+  if (!changed) return;
+  Save();
+  Rebuild();
+  Relayout();
+  InvalidateAll();
+}
+
 void ToggleCollapse(uint32_t id) {
   Node* n = Find(id);
   if (!n || !HasChild(id)) return;
@@ -1769,12 +1826,20 @@ void UpdateTip(POINT pt) {
     switch (g.hot.kind) {
       case HitKind::PinBtn: text = Tr(StrPin); break;
       case HitKind::NewTheme: text = Tr(StrAddTheme); break;
+      case HitKind::CollapseAll: text = Tr(StrCollapseAll); break;
+      case HitKind::ExpandAll: text = Tr(StrExpandAll); break;
       case HitKind::LockBtn: text = Tr(StrLock); break;
       case HitKind::LangBtn: text = Tr(StrLang); break;
       case HitKind::FilterBtn: text = FilterLabel().c_str(); break;
       case HitKind::Add: text = Tr(StrAdd); break;
       case HitKind::Rename: text = Tr(StrRename); break;
       case HitKind::Del: text = Tr(StrDelete); break;
+      case HitKind::Folder: text = Tr(StrOpenFolder); break;
+      case HitKind::FolderBtn: {
+        Node* fn = Find(g.sel);
+        text = (fn && fn->folder.empty()) ? Tr(StrChooseFolder) : Tr(StrOpenFolder);
+        break;
+      }
       default: break;
     }
   }
@@ -1810,7 +1875,7 @@ void FocusSearch() {
 
 bool FocusInEdit() {
   HWND f = GetFocus();
-  return f && (f == g.search || f == g.titleEd || f == g.bodyEd || f == g.renameEd);
+  return f && (f == g.search || f == g.titleEd || f == g.folderEd || f == g.bodyEd || f == g.renameEd);
 }
 
 int Ix(RECT rc, int u) { return rc.left + (rc.right - rc.left) * u / 16; }
@@ -1855,6 +1920,13 @@ void DrawPencil(HDC dc, RECT rc, HPEN pen) {
   Poly(dc, pen, rc, xy, 6);
 }
 
+void DrawFolder(HDC dc, RECT rc, HPEN pen) {
+  const int tab[] = {2, 6, 2, 4, 7, 4, 9, 6};
+  const int body[] = {2, 6, 14, 6, 14, 13, 2, 13, 2, 6};
+  Poly(dc, pen, rc, tab, 4);
+  Poly(dc, pen, rc, body, 5);
+}
+
 void DrawTrash(HDC dc, RECT rc, HPEN pen) {
   const int lid[] = {3, 5, 13, 5};
   const int handle[] = {6, 5, 6, 3, 10, 3, 10, 5};
@@ -1890,6 +1962,20 @@ void DrawLock(HDC dc, RECT rc, HPEN pen, bool closed) {
   } else {
     const int sh[] = {5, 8, 5, 5, 7, 3, 11, 3, 13, 5, 13, 7};
     Poly(dc, pen, rc, sh, 6);
+  }
+}
+
+void DrawChevrons(HDC dc, RECT rc, HPEN pen, bool down) {
+  if (down) {
+    const int a[] = {3, 4, 8, 8, 13, 4};
+    const int b[] = {3, 9, 8, 13, 13, 9};
+    Poly(dc, pen, rc, a, 3);
+    Poly(dc, pen, rc, b, 3);
+  } else {
+    const int a[] = {3, 7, 8, 3, 13, 7};
+    const int b[] = {3, 12, 8, 8, 13, 12};
+    Poly(dc, pen, rc, a, 3);
+    Poly(dc, pen, rc, b, 3);
   }
 }
 
@@ -1970,6 +2056,11 @@ void PaintRow(HDC dc, int idx) {
     else if (which == 1) DrawPencil(dc, box, pen);
     else DrawTrash(dc, box, pen);
   };
+  if (gm.hasFolder) {
+    bool on = hot && g.hot.kind == HitKind::Folder;
+    if (on) RoundFill(dc, gm.folder, g.brWhite, g.penNull, S(6));
+    DrawFolder(dc, IconBox(gm.folder), on ? g.penOn : g.penMuted);
+  }
   if (gm.hasAdd) ibtn(gm.add, HitKind::Add, 0);
   if (gm.ren.right > gm.ren.left) ibtn(gm.ren, HitKind::Rename, 1);
   if (gm.del.right > gm.del.left) ibtn(gm.del, HitKind::Del, 2);
@@ -1988,9 +2079,13 @@ void PaintAll(HDC dc, const RECT& client) {
     else if (hot) RoundFill(dc, rc, g.brHover, g.penNull, S(8));
   };
   iconBtn(g.lay.addTheme, false, g.hot.kind == HitKind::NewTheme);
+  iconBtn(g.lay.collapseAll, false, g.hot.kind == HitKind::CollapseAll);
+  iconBtn(g.lay.expandAll, false, g.hot.kind == HitKind::ExpandAll);
   iconBtn(g.lay.pin, g.topmost, g.hot.kind == HitKind::PinBtn);
   iconBtn(g.lay.lock, g.locked, g.hot.kind == HitKind::LockBtn);
   DrawPlus(dc, IconBox(g.lay.addTheme), g.penOn);
+  DrawChevrons(dc, IconBox(g.lay.collapseAll), g.hot.kind == HitKind::CollapseAll ? g.penText : g.penMuted, false);
+  DrawChevrons(dc, IconBox(g.lay.expandAll), g.hot.kind == HitKind::ExpandAll ? g.penText : g.penMuted, true);
   DrawPin(dc, IconBox(g.lay.pin), g.topmost ? g.penOn : g.penMuted);
   DrawLock(dc, IconBox(g.lay.lock), g.locked ? g.penOn : g.penMuted, g.locked);
   if (g.hot.kind == HitKind::LangBtn) RoundFill(dc, g.lay.lang, g.brHover, g.penNull, S(8));
@@ -2054,23 +2149,79 @@ void PaintAll(HDC dc, const RECT& client) {
     hint.bottom = g.lay.bodyEd.bottom;
     TextIn(dc, hint, Tr(StrSelect), kMuted, DT_LEFT);
   } else {
+    TextIn(dc, g.lay.folderLbl, Tr(StrFolder), kMuted, DT_LEFT);
     RECT tb = g.lay.titleEd;
     InflateRect(&tb, S(4), S(2));
     RoundFill(dc, tb, g.brWhite, g.penNull, S(8));
+    RECT fb = g.lay.folderEd;
+    InflateRect(&fb, S(4), S(2));
+    RoundFill(dc, fb, g.brWhite, g.penNull, S(8));
+    bool folderHot = g.hot.kind == HitKind::FolderBtn;
+    if (folderHot) RoundFill(dc, g.lay.folderBtn, g.brSel, g.penNull, S(8));
+    DrawFolder(dc, IconBox(g.lay.folderBtn), g.penOn);
     RECT bb = g.lay.bodyEd;
     InflateRect(&bb, S(4), S(2));
     RoundFill(dc, bb, g.brWhite, g.penNull, S(8));
   }
 }
 
+void OpenPath(const std::wstring& path) {
+  if (path.empty()) return;
+  DWORD attr = GetFileAttributesW(path.c_str());
+  if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+    ShellExecuteW(g.hwnd, L"explore", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return;
+  }
+  if (attr != INVALID_FILE_ATTRIBUTES) {
+    std::wstring args = L"/select,\"" + path + L"\"";
+    ShellExecuteW(g.hwnd, nullptr, L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    return;
+  }
+  ShellExecuteW(g.hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void PickFolderInto() {
+  if (!g.folderEd) return;
+  HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  bool uninit = (hr == S_OK);
+  BROWSEINFOW bi{};
+  bi.hwndOwner = g.hwnd;
+  bi.lpszTitle = Tr(StrFolder);
+  bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+  if (pidl) {
+    wchar_t path[MAX_PATH]{};
+    if (SHGetPathFromIDListW(pidl, path)) {
+      SetWindowTextW(g.folderEd, path);
+      CommitDetail();
+    }
+    CoTaskMemFree(pidl);
+  }
+  if (uninit) CoUninitialize();
+}
+
 void OnClick(Hit h, POINT pt) {
   switch (h.kind) {
     case HitKind::PinBtn: ToggleTopmost(); return;
     case HitKind::LockBtn: ToggleLock(); return;
+    case HitKind::CollapseAll: SetAllCollapsed(true); return;
+    case HitKind::ExpandAll: SetAllCollapsed(false); return;
     case HitKind::LangBtn: ToggleLang(); return;
     case HitKind::FilterBtn: ShowFilterMenu(); return;
     case HitKind::Empty:
     case HitKind::NewTheme: AddNode(0, Kind::Theme); return;
+    case HitKind::Folder: {
+      if (Node* n = Find(h.id)) OpenPath(n->folder);
+      return;
+    }
+    case HitKind::FolderBtn: {
+      CommitDetail();
+      Node* n = Find(g.sel);
+      if (!n) return;
+      if (n->folder.empty()) PickFolderInto();
+      else OpenPath(n->folder);
+      return;
+    }
     case HitKind::Head: ToggleDone(h.id); return;
     case HitKind::Arrow: ToggleCollapse(h.id); return;
     case HitKind::Status:
@@ -2101,7 +2252,7 @@ void OnClick(Hit h, POINT pt) {
 }
 
 LRESULT CALLBACK SubEdit(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-  if (m == WM_GETDLGCODE && l && (h == g.renameEd || h == g.titleEd)) {
+  if (m == WM_GETDLGCODE && l && (h == g.renameEd || h == g.titleEd || h == g.folderEd)) {
     const MSG* km = reinterpret_cast<const MSG*>(l);
     if (km->message == WM_KEYDOWN && (km->wParam == VK_RETURN || km->wParam == VK_ESCAPE)) {
       return DefSubclassProc(h, m, w, l) | DLGC_WANTMESSAGE;
@@ -2194,6 +2345,56 @@ void ApplyStartup() {
   RegCloseKey(key);
 }
 
+bool PromoteTrayIcon() {
+  wchar_t path[MAX_PATH]{};
+  if (!GetModuleFileNameW(nullptr, path, MAX_PATH)) return false;
+  HKEY root = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\NotifyIconSettings", 0,
+                    KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, &root) != ERROR_SUCCESS) {
+    return false;
+  }
+  bool changed = false;
+  wchar_t name[64];
+  for (DWORD i = 0;; ++i) {
+    DWORD nlen = 64;
+    LONG er = RegEnumKeyExW(root, i, name, &nlen, nullptr, nullptr, nullptr, nullptr);
+    if (er != ERROR_SUCCESS) break;
+    HKEY sub = nullptr;
+    if (RegOpenKeyExW(root, name, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &sub) != ERROR_SUCCESS) continue;
+    wchar_t exe[MAX_PATH]{};
+    DWORD cb = sizeof(exe);
+    DWORD typ = 0;
+    bool match = RegQueryValueExW(sub, L"ExecutablePath", nullptr, &typ,
+                                  reinterpret_cast<BYTE*>(exe), &cb) == ERROR_SUCCESS &&
+                 typ == REG_SZ && _wcsicmp(exe, path) == 0;
+    if (match) {
+      DWORD uid = 0;
+      cb = sizeof(uid);
+      if (RegQueryValueExW(sub, L"UID", nullptr, &typ, reinterpret_cast<BYTE*>(&uid), &cb) == ERROR_SUCCESS &&
+          uid != kTrayId) {
+        match = false;
+      }
+    }
+    if (match) {
+      DWORD promoted = 0;
+      cb = sizeof(promoted);
+      bool already = RegQueryValueExW(sub, L"IsPromoted", nullptr, &typ,
+                                      reinterpret_cast<BYTE*>(&promoted), &cb) == ERROR_SUCCESS &&
+                     promoted == 1;
+      if (!already) {
+        DWORD one = 1;
+        if (RegSetValueExW(sub, L"IsPromoted", 0, REG_DWORD,
+                           reinterpret_cast<const BYTE*>(&one), sizeof(one)) == ERROR_SUCCESS) {
+          changed = true;
+        }
+      }
+    }
+    RegCloseKey(sub);
+  }
+  RegCloseKey(root);
+  return changed;
+}
+
 void AddTrayIcon(HWND hwnd) {
   if (!g.trayIcon) g.trayIcon = MakeTrayIcon();
   NOTIFYICONDATAW nid{};
@@ -2205,6 +2406,10 @@ void AddTrayIcon(HWND hwnd) {
   nid.hIcon = g.trayIcon;
   wcscpy_s(nid.szTip, L"workpin");
   g.trayOn = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+  if (g.trayOn && PromoteTrayIcon()) {
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    g.trayOn = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+  }
 }
 
 void RemoveTrayIcon(HWND hwnd) {
@@ -2267,12 +2472,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       g.titleEd = CreateWindowExW(0, L"EDIT", L"",
                                   WS_CHILD | ES_AUTOHSCROLL | WS_TABSTOP,
                                   0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(101), g.inst, nullptr);
+      g.folderEd = CreateWindowExW(0, L"EDIT", L"",
+                                   WS_CHILD | ES_AUTOHSCROLL | WS_TABSTOP,
+                                   0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(105), g.inst, nullptr);
       g.bodyEd = CreateWindowExW(0, L"EDIT", L"",
                                  WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP,
                                  0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(102), g.inst, nullptr);
       g.scroll = CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | SBS_VERT,
                                  0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(104), g.inst, nullptr);
-      for (HWND h : {g.search, g.titleEd, g.bodyEd}) {
+      for (HWND h : {g.search, g.titleEd, g.folderEd, g.bodyEd}) {
         SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
         SetWindowTheme(h, L"", L"");
         SetWindowSubclass(h, SubEdit, 1, 0);
@@ -2395,7 +2603,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         Rebuild();
         Relayout();
         InvalidateAll();
-      } else if (HIWORD(wParam) == EN_KILLFOCUS && (from == g.titleEd || from == g.bodyEd)) {
+      } else if (HIWORD(wParam) == EN_KILLFOCUS &&
+                 (from == g.titleEd || from == g.folderEd || from == g.bodyEd)) {
         CommitDetail();
       }
       return 0;
@@ -2408,9 +2617,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         Hit h = HitTest(pt);
         const wchar_t* cur = IDC_ARROW;
         if (h.kind == HitKind::PinBtn || h.kind == HitKind::LockBtn || h.kind == HitKind::LangBtn ||
-            h.kind == HitKind::NewTheme ||
+            h.kind == HitKind::NewTheme || h.kind == HitKind::CollapseAll || h.kind == HitKind::ExpandAll ||
             h.kind == HitKind::FilterBtn || h.kind == HitKind::Empty || h.kind == HitKind::Add ||
             h.kind == HitKind::Rename || h.kind == HitKind::Del || h.kind == HitKind::Status ||
+            h.kind == HitKind::Folder || h.kind == HitKind::FolderBtn ||
             h.kind == HitKind::Arrow || h.kind == HitKind::Head) {
           cur = IDC_HAND;
         }
@@ -2707,7 +2917,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         FinishRename(true);
         continue;
       }
-      if (focus && focus == g.titleEd) {
+      if (focus && (focus == g.titleEd || focus == g.folderEd)) {
         SetFocus(g.hwnd);
         continue;
       }
