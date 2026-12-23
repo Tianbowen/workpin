@@ -31,17 +31,108 @@
 
 namespace {
 
-constexpr COLORREF kBg = RGB(0xF7, 0xF6, 0xF3);
-constexpr COLORREF kText = RGB(0x1F, 0x1F, 0x1F);
-constexpr COLORREF kMuted = RGB(0x6B, 0x6B, 0x6B);
-constexpr COLORREF kLine = RGB(0xE4, 0xE1, 0xDA);
-constexpr COLORREF kWhite = RGB(0xFF, 0xFF, 0xFF);
-constexpr COLORREF kSel = RGB(0xEB, 0xE8, 0xE1);
-constexpr COLORREF kHover = RGB(0xF1, 0xEF, 0xEA);
-constexpr COLORREF kDoing = RGB(0x2F, 0x6F, 0xED);
-constexpr COLORREF kPaused = RGB(0xE0, 0xA1, 0x00);
-constexpr COLORREF kDone = RGB(0x2E, 0x9B, 0x57);
-constexpr COLORREF kChange = RGB(0xC4, 0x5C, 0x26);
+struct Palette {
+  COLORREF bg;
+  COLORREF card;
+  COLORREF text;
+  COLORREF muted;
+  COLORREF line;
+  COLORREF sel;
+  COLORREF hover;
+  COLORREF accent;
+  COLORREF onAccent;
+  COLORREF doing;
+  COLORREF paused;
+  COLORREF done;
+  COLORREF change;
+};
+
+// 皮肤 = 一套配色 + 形态尺寸。加皮肤：在这里追加一行，名字和 id 自己取，
+// id 会写进 board.txt 的 skin=，改 id 会让老配置退回跟随系统。
+struct Skin {
+  const wchar_t* id;
+  const wchar_t* nameZh;
+  const wchar_t* nameEn;
+  bool dark;
+  Palette pal;
+  int radius;
+  int rowH;
+  int ctrlH;
+};
+
+// Ink：浅色，近黑文字 + 靛蓝强调（Vercel / shadcn 一类的克制感）
+constexpr Palette kPalInk{
+    .bg = RGB(0xFA, 0xFA, 0xFA),
+    .card = RGB(0xFF, 0xFF, 0xFF),
+    .text = RGB(0x0E, 0x11, 0x16),
+    .muted = RGB(0x66, 0x70, 0x85),
+    .line = RGB(0xE5, 0xE7, 0xEB),
+    .sel = RGB(0xEE, 0xF0, 0xFE),
+    .hover = RGB(0xF2, 0xF3, 0xF5),
+    .accent = RGB(0x4F, 0x46, 0xE5),
+    .onAccent = RGB(0xFF, 0xFF, 0xFF),
+    .doing = RGB(0x4F, 0x46, 0xE5),
+    .paused = RGB(0xB4, 0x53, 0x09),
+    .done = RGB(0x15, 0x80, 0x3D),
+    .change = RGB(0xDC, 0x26, 0x26),
+};
+
+// Graphite：深灰黑 + 淡靛蓝强调（Linear 一类的产品感）
+constexpr Palette kPalGraphite{
+    .bg = RGB(0x0D, 0x0E, 0x11),
+    .card = RGB(0x16, 0x18, 0x1D),
+    .text = RGB(0xE7, 0xE9, 0xEC),
+    .muted = RGB(0x8B, 0x93, 0xA1),
+    .line = RGB(0x23, 0x26, 0x2D),
+    .sel = RGB(0x1C, 0x22, 0x33),
+    .hover = RGB(0x19, 0x1C, 0x22),
+    .accent = RGB(0x7C, 0x8C, 0xFF),
+    .onAccent = RGB(0x0D, 0x0E, 0x11),
+    .doing = RGB(0x7C, 0x8C, 0xFF),
+    .paused = RGB(0xE3, 0xB3, 0x41),
+    .done = RGB(0x46, 0xC8, 0x7B),
+    .change = RGB(0xFF, 0x7B, 0x72),
+};
+
+// Midnight：深蓝黑 + GitHub 蓝（开发者工具常用的那一套）
+constexpr Palette kPalMidnight{
+    .bg = RGB(0x0B, 0x0F, 0x14),
+    .card = RGB(0x12, 0x18, 0x1F),
+    .text = RGB(0xE6, 0xED, 0xF3),
+    .muted = RGB(0x7D, 0x85, 0x90),
+    .line = RGB(0x21, 0x26, 0x2D),
+    .sel = RGB(0x12, 0x23, 0x3A),
+    .hover = RGB(0x16, 0x1D, 0x26),
+    .accent = RGB(0x2F, 0x81, 0xF7),
+    .onAccent = RGB(0xFF, 0xFF, 0xFF),
+    .doing = RGB(0x2F, 0x81, 0xF7),
+    .paused = RGB(0xD2, 0x99, 0x22),
+    .done = RGB(0x3F, 0xB9, 0x50),
+    .change = RGB(0xF8, 0x51, 0x49),
+};
+
+constexpr Skin kSkins[] = {
+    {L"ink-light", L"浅色 Ink", L"Ink Light", false, kPalInk, 10, 36, 32},
+    {L"graphite", L"深色 Graphite", L"Graphite", true, kPalGraphite, 10, 36, 32},
+    {L"midnight", L"深色 Midnight", L"Midnight", true, kPalMidnight, 10, 36, 32},
+};
+constexpr int kSkinCount = static_cast<int>(sizeof(kSkins) / sizeof(kSkins[0]));
+
+COLORREF kBg = kPalInk.bg;
+COLORREF kCard = kPalInk.card;
+COLORREF kWhite = kPalInk.card;
+COLORREF kText = kPalInk.text;
+COLORREF kMuted = kPalInk.muted;
+COLORREF kLine = kPalInk.line;
+COLORREF kSel = kPalInk.sel;
+COLORREF kHover = kPalInk.hover;
+COLORREF kAccent = kPalInk.accent;
+COLORREF kOnAccent = kPalInk.onAccent;
+COLORREF kDoing = kPalInk.doing;
+COLORREF kPaused = kPalInk.paused;
+COLORREF kDone = kPalInk.done;
+COLORREF kChange = kPalInk.change;
+
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT kTrayId = 1;
 
@@ -64,6 +155,7 @@ enum StrId : int {
   StrToolName, StrToolExe, StrToolArgs, StrPickFolder, StrPickExe, StrOk,
   StrToolHint, StrAddToolTitle, StrEditToolTitle, StrExeFilter, StrToolNamePh,
   StrPreview, StrSampleFolder,
+  StrTheme, StrThemeAuto, StrNew, StrMore,
   StrCount
 };
 
@@ -86,6 +178,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"添加工具", L"编辑工具",
     L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
     L"将执行： ", L"D:\\Work\\示例工程",
+    L"主题", L"跟随系统", L"新建", L"更多",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -105,6 +198,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"Add tool", L"Edit tool",
     L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
     L"Runs: ", L"D:\\Work\\sample-project",
+    L"Theme", L"Follow system", L"New", L"More",
   },
 };
 
@@ -141,7 +235,7 @@ struct Row {
 
 enum class HitKind : uint8_t {
   None, Row, Title, Arrow, Status, Add, Rename, Del, Head,
-  Empty, LangBtn, FilterBtn, PinBtn, LockBtn, NewTheme, CollapseAll, ExpandAll, Folder, FolderBtn, ToolBtn
+  Empty, FilterBtn, NewTheme, MoreBtn, Folder, FolderBtn, ToolBtn
 };
 
 struct Hit {
@@ -169,12 +263,8 @@ struct Geom {
 };
 
 struct Layout {
-  RECT pin{};
-  RECT lock{};
   RECT addTheme{};
-  RECT collapseAll{};
-  RECT expandAll{};
-  RECT lang{};
+  RECT more{};
   RECT search{};
   RECT filter{};
   RECT emptyBtn{};
@@ -212,6 +302,9 @@ struct App {
   HWND tip = nullptr;
   bool tipOn = false;
   HFONT font = nullptr;
+  HFONT fontSmall = nullptr;
+  HFONT fontTitle = nullptr;
+  HFONT fontMono = nullptr;
   HBRUSH brBg = nullptr;
   HBRUSH brWhite = nullptr;
   HBRUSH brSel = nullptr;
@@ -222,6 +315,7 @@ struct App {
   HBRUSH brPaused = nullptr;
   HBRUSH brDone = nullptr;
   HBRUSH brChange = nullptr;
+  HBRUSH brAccent = nullptr;
   HPEN penLine = nullptr;
   HPEN penAccent = nullptr;
   HPEN penNull = nullptr;
@@ -237,6 +331,8 @@ struct App {
   int dpi = 96;
 
   Lang lang = Lang::Zh;
+  int skin = -1;
+  bool dark = false;
   bool topmost = false;
   bool locked = false;
   bool startup = true;
@@ -302,6 +398,71 @@ RECT R(int x, int y, int w, int h) {
 
 const wchar_t* Tr(StrId id) { return kStr[static_cast<int>(g.lang)][id]; }
 
+bool SystemUsesDark() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD val = 1;
+  DWORD cb = sizeof(val);
+  DWORD type = 0;
+  bool dark = false;
+  if (RegQueryValueExW(key, L"AppsUseLightTheme", nullptr, &type, reinterpret_cast<BYTE*>(&val), &cb) ==
+          ERROR_SUCCESS &&
+      type == REG_DWORD) {
+    dark = (val == 0);
+  }
+  RegCloseKey(key);
+  return dark;
+}
+
+const Skin& ActiveSkin();
+void SetSkin(int skin);
+const wchar_t* SkinName(int i);
+void ToggleTopmost();
+void ToggleLock();
+void ToggleLang();
+
+void ApplyPalette() {
+  const Skin& s = ActiveSkin();
+  g.dark = s.dark;
+  const Palette& p = s.pal;
+  kBg = p.bg;
+  kCard = p.card;
+  kWhite = p.card;
+  kText = p.text;
+  kMuted = p.muted;
+  kLine = p.line;
+  kSel = p.sel;
+  kHover = p.hover;
+  kAccent = p.accent;
+  kOnAccent = p.onAccent;
+  kDoing = p.doing;
+  kPaused = p.paused;
+  kDone = p.done;
+  kChange = p.change;
+}
+
+const Skin& ActiveSkin() {
+  if (g.skin >= 0 && g.skin < kSkinCount) return kSkins[g.skin];
+  const bool wantDark = SystemUsesDark();
+  for (const Skin& s : kSkins) {
+    if (s.dark == wantDark) return s;
+  }
+  return kSkins[0];
+}
+
+int SkinRadius() { return S(ActiveSkin().radius); }
+int RowH() { return S(ActiveSkin().rowH); }
+int CtrlH() { return S(ActiveSkin().ctrlH); }
+
+void ThemeControl(HWND h) {
+  if (!h) return;
+  const wchar_t* theme = g.dark ? L"DarkMode_Explorer" : L"";
+  SetWindowTheme(h, theme, theme);
+}
+
 uint64_t NowMs() {
   FILETIME ft{};
   GetSystemTimeAsFileTime(&ft);
@@ -342,6 +503,14 @@ int TextW(HDC dc, const wchar_t* s) {
   SIZE sz{};
   GetTextExtentPoint32W(dc, s, static_cast<int>(wcslen(s)), &sz);
   return sz.cx;
+}
+
+int TextWF(HDC dc, HFONT f, const wchar_t* s) {
+  if (!s || !*s || !f) return 0;
+  HFONT old = static_cast<HFONT>(SelectObject(dc, f));
+  int w = TextW(dc, s);
+  SelectObject(dc, old);
+  return w;
 }
 
 std::wstring Escape(const std::wstring& s) {
@@ -520,12 +689,6 @@ const wchar_t* StatusText(Status s) {
   return Tr(StrDoing);
 }
 
-COLORREF StatusColor(Status s) {
-  if (s == Status::Paused) return kPaused;
-  if (s == Status::Done) return kDone;
-  return kDoing;
-}
-
 HBRUSH StatusBrush(Status s) {
   if (s == Status::Paused) return g.brPaused;
   if (s == Status::Done) return g.brDone;
@@ -684,6 +847,8 @@ bool Save() {
   wchar_t b[128];
   swprintf_s(b, L"lang=%s\r\n", g.lang == Lang::En ? L"en" : L"zh");
   t += b;
+  swprintf_s(b, L"skin=%s\r\n", (g.skin >= 0 && g.skin < kSkinCount) ? kSkins[g.skin].id : L"auto");
+  t += b;
   swprintf_s(b, L"topmost=%d\r\n", g.topmost ? 1 : 0);
   t += b;
   swprintf_s(b, L"locked=%d\r\n", g.locked ? 1 : 0);
@@ -809,6 +974,12 @@ void Load() {
     if (settings) {
       std::wstring v = Trim(val);
       if (key == L"lang") g.lang = (v == L"en") ? Lang::En : Lang::Zh;
+      else if (key == L"skin") {
+        g.skin = -1;
+        for (int i = 0; i < kSkinCount; ++i) {
+          if (v == kSkins[i].id) g.skin = i;
+        }
+      }
       else if (key == L"topmost") g.topmost = (v == L"1");
       else if (key == L"locked") g.locked = (v == L"1");
       else if (key == L"startup") {
@@ -878,47 +1049,76 @@ bool FontFaceIs(HFONT font, const wchar_t* face) {
 }
 
 void CreateFontForDpi() {
-  if (g.font) {
-    DeleteObject(g.font);
-    g.font = nullptr;
+  for (HFONT* f : {&g.font, &g.fontSmall, &g.fontTitle, &g.fontMono}) {
+    if (*f) {
+      DeleteObject(*f);
+      *f = nullptr;
+    }
   }
-  const wchar_t* faces[] = {
+  const wchar_t* uiFaces[] = {
       L"Noto Sans SC",
       L"Source Han Sans SC",
-      L"思源黑体",
-      L"DengXian",
+      L"MiSans",
+      L"HarmonyOS Sans SC",
       L"Microsoft YaHei UI",
       L"Microsoft YaHei",
   };
-  LOGFONTW lf{};
-  lf.lfHeight = -MulDiv(13, g.dpi, 96);
-  lf.lfWeight = FW_NORMAL;
-  lf.lfQuality = CLEARTYPE_NATURAL_QUALITY;
-  lf.lfCharSet = DEFAULT_CHARSET;
-  for (const wchar_t* face : faces) {
-    wcscpy_s(lf.lfFaceName, face);
-    HFONT font = CreateFontIndirectW(&lf);
-    if (font && FontFaceIs(font, face)) {
-      g.font = font;
-      break;
-    }
-    if (font) DeleteObject(font);
-  }
-  if (!g.font) {
-    wcscpy_s(lf.lfFaceName, L"Microsoft YaHei");
-    g.font = CreateFontIndirectW(&lf);
-  }
-  auto apply = [](HWND h) {
-    if (h) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+  const wchar_t* titleFaces[] = {
+      L"Noto Sans SC Medium",
+      L"MiSans Semibold",
+      L"HarmonyOS Sans SC Medium",
+      L"Source Han Sans SC Medium",
+      L"Noto Sans SC",
+      L"Microsoft YaHei UI",
   };
-  apply(g.search);
-  apply(g.titleEd);
-  apply(g.folderEd);
-  apply(g.bodyEd);
-  apply(g.renameEd);
+  const wchar_t* monoFaces[] = {
+      L"Cascadia Mono",
+      L"Consolas",
+      L"Courier New",
+  };
+  auto make = [&](const wchar_t* const* faces, int count, int px, LONG weight) {
+    LOGFONTW lf{};
+    lf.lfHeight = -MulDiv(px, g.dpi, 96);
+    lf.lfWeight = weight;
+    lf.lfQuality = CLEARTYPE_NATURAL_QUALITY;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    for (int i = 0; i < count; ++i) {
+      wcscpy_s(lf.lfFaceName, faces[i]);
+      HFONT font = CreateFontIndirectW(&lf);
+      if (font && FontFaceIs(font, faces[i])) return font;
+      if (font) DeleteObject(font);
+    }
+    wcscpy_s(lf.lfFaceName, L"Microsoft YaHei");
+    return CreateFontIndirectW(&lf);
+  };
+  g.font = make(uiFaces, 6, 13, FW_NORMAL);
+  g.fontSmall = make(uiFaces, 6, 11, FW_NORMAL);
+  g.fontTitle = make(titleFaces, 6, 15, FW_NORMAL);
+  g.fontMono = make(monoFaces, 3, 12, FW_NORMAL);
+  auto apply = [](HWND h, HFONT f) {
+    if (h && f) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(f), TRUE);
+  };
+  apply(g.search, g.font);
+  apply(g.titleEd, g.fontTitle);
+  apply(g.folderEd, g.fontMono);
+  apply(g.bodyEd, g.font);
+  apply(g.renameEd, g.font);
 }
 
 void CreateBrushes() {
+  for (HBRUSH* b : {&g.brBg, &g.brWhite, &g.brSel, &g.brHover, &g.brLine, &g.brMuted,
+                    &g.brDoing, &g.brPaused, &g.brDone, &g.brChange, &g.brAccent}) {
+    if (*b) {
+      DeleteObject(*b);
+      *b = nullptr;
+    }
+  }
+  for (HPEN* p : {&g.penLine, &g.penAccent, &g.penMuted, &g.penText, &g.penOn, &g.penWhite}) {
+    if (*p) {
+      DeleteObject(*p);
+      *p = nullptr;
+    }
+  }
   g.brBg = CreateSolidBrush(kBg);
   g.brWhite = CreateSolidBrush(kWhite);
   g.brSel = CreateSolidBrush(kSel);
@@ -929,8 +1129,9 @@ void CreateBrushes() {
   g.brPaused = CreateSolidBrush(kPaused);
   g.brDone = CreateSolidBrush(kDone);
   g.brChange = CreateSolidBrush(kChange);
+  g.brAccent = CreateSolidBrush(kAccent);
   g.penLine = CreatePen(PS_SOLID, 1, kLine);
-  g.penAccent = CreatePen(PS_SOLID, 2, kDoing);
+  g.penAccent = CreatePen(PS_SOLID, 2, kAccent);
   g.penNull = static_cast<HPEN>(GetStockObject(NULL_PEN));
   auto iconPen = [](COLORREF c) {
     LOGBRUSH lb{BS_SOLID, c, 0};
@@ -938,8 +1139,8 @@ void CreateBrushes() {
   };
   g.penMuted = iconPen(kMuted);
   g.penText = iconPen(kText);
-  g.penOn = iconPen(kDoing);
-  g.penWhite = iconPen(kWhite);
+  g.penOn = iconPen(kAccent);
+  g.penWhite = iconPen(kOnAccent);
 }
 
 LRESULT CALLBACK SubEdit(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR);
@@ -963,35 +1164,29 @@ void CalcLayout() {
   GetClientRect(g.hwnd, &c);
   int W = c.right;
   int H = c.bottom;
-  int pad = S(12);
-  int btnH = S(28);
-  int y1 = S(8);
+  int pad = S(14);
+  int ctrl = CtrlH();
+  int y1 = S(12);
   HDC dc = GetDC(g.hwnd);
   HFONT old = static_cast<HFONT>(SelectObject(dc, g.font));
   std::wstring fl = FilterLabel();
-  int icon = S(28);
-  g.lay.lock = R(W - pad - icon, y1, icon, icon);
-  g.lay.pin = R(g.lay.lock.left - S(4) - icon, y1, icon, icon);
-  g.lay.expandAll = R(g.lay.pin.left - S(4) - icon, y1, icon, icon);
-  g.lay.collapseAll = R(g.lay.expandAll.left - S(4) - icon, y1, icon, icon);
-  g.lay.addTheme = R(g.lay.collapseAll.left - S(4) - icon, y1, icon, icon);
+  int newW = TextW(dc, Tr(StrNew)) + S(48);
+  g.lay.addTheme = R(W - pad - newW, y1, newW, ctrl);
+  g.lay.more = R(g.lay.addTheme.left - S(6) - ctrl, y1, ctrl, ctrl);
 
-  int y2 = y1 + btnH + S(8);
-  int langW = TextW(dc, Tr(StrLang)) + S(20);
+  int y2 = y1 + ctrl + S(10);
   int filtText = TextW(dc, fl.c_str());
   const Filter filtOpts[] = {Filter::All, Filter::Open, Filter::Doing,
                              Filter::Paused, Filter::Done, Filter::Changed};
   for (Filter f : filtOpts) filtText = Max(filtText, TextW(dc, Tr(FilterStr(f))));
-  int filtW = filtText + S(64);
-  g.lay.lang = R(pad, y2, langW, btnH);
-  g.lay.filter = R(W - pad - filtW, y2, filtW, btnH);
-  int sx = g.lay.lang.right + S(8);
-  int sw = g.lay.filter.left - S(8) - sx;
+  int filtW = filtText + S(70);
+  g.lay.filter = R(W - pad - filtW, y2, filtW, ctrl);
+  int sw = g.lay.filter.left - S(8) - pad;
   if (sw < S(40)) sw = S(40);
-  g.lay.search = R(sx, y2, sw, btnH);
-  g.lay.treeTop = y2 + btnH + S(8);
+  g.lay.search = R(pad, y2, sw, ctrl);
+  g.lay.treeTop = y2 + ctrl + S(10);
 
-  int detailH = S(236);
+  int detailH = S(252);
   int minTree = S(72);
   if (H - g.lay.treeTop - detailH < minTree) {
     detailH = Max(S(210), H - g.lay.treeTop - minTree);
@@ -999,33 +1194,33 @@ void CalcLayout() {
   g.lay.detailTop = H - detailH;
   g.lay.treeBot = g.lay.detailTop;
   int treeH = Max(1, g.lay.treeBot - g.lay.treeTop);
-  int content = static_cast<int>(g.rows.size()) * S(36);
+  int content = static_cast<int>(g.rows.size()) * RowH();
   g.lay.needSb = content > treeH;
-  int sb = S(16);
+  int sb = S(14);
   g.lay.treeRight = W - (g.lay.needSb ? sb : 0);
   g.lay.scroll = R(g.lay.treeRight, g.lay.treeTop, g.lay.needSb ? sb : 0, treeH);
 
   int x = pad;
-  int y = g.lay.detailTop + S(10);
+  int y = g.lay.detailTop + S(12);
   int innerW = Max(S(40), W - pad * 2);
-  g.lay.titleLbl = R(x, y, innerW, S(16));
-  y += S(16);
-  g.lay.titleEd = R(x, y, innerW, S(26));
-  y += S(30);
-  g.lay.folderLbl = R(x, y, innerW, S(16));
-  y += S(16);
-  int folderBtn = S(26);
+  g.lay.titleLbl = R(x, y, innerW, S(15));
+  y += S(15);
+  g.lay.titleEd = R(x, y, innerW, ctrl);
+  y += ctrl + S(12);
+  g.lay.folderLbl = R(x, y, innerW, S(15));
+  y += S(15);
   int gap = S(6);
-  g.lay.folderEd = R(x, y, Max(S(40), innerW - folderBtn * 2 - gap * 2), S(26));
-  g.lay.toolBtn = R(g.lay.folderEd.right + gap, y, folderBtn, S(26));
-  g.lay.folderBtn = R(g.lay.toolBtn.right + gap, y, folderBtn, S(26));
-  y += S(32);
-  g.lay.bodyLbl = R(x, y, innerW, S(16));
-  y += S(18);
-  g.lay.bodyEd = R(x, y, innerW, Max(S(36), H - S(10) - y));
+  int sq = S(30);
+  g.lay.folderEd = R(x, y, Max(S(40), innerW - sq * 2 - gap * 2), ctrl);
+  g.lay.toolBtn = R(g.lay.folderEd.right + gap, y + (ctrl - sq) / 2, sq, sq);
+  g.lay.folderBtn = R(g.lay.toolBtn.right + gap, y + (ctrl - sq) / 2, sq, sq);
+  y += ctrl + S(12);
+  g.lay.bodyLbl = R(x, y, innerW, S(15));
+  y += S(17);
+  g.lay.bodyEd = R(x, y, innerW, Max(RowH(), H - S(12) - y));
 
-  int ew = TextW(dc, Tr(StrAddTheme)) + S(44);
-  int eh = S(32);
+  int ew = TextW(dc, Tr(StrAddTheme)) + S(52);
+  int eh = S(34);
   int ex = Max(pad, (W - ew) / 2);
   int ey = g.lay.treeTop + Max(S(48), (treeH - eh) / 2);
   g.lay.emptyBtn = R(ex, ey, ew, eh);
@@ -1035,7 +1230,7 @@ void CalcLayout() {
 }
 
 void ClampScroll() {
-  int content = static_cast<int>(g.rows.size()) * S(36);
+  int content = static_cast<int>(g.rows.size()) * RowH();
   int view = Max(1, g.lay.treeBot - g.lay.treeTop);
   int maxY = Max(0, content - view);
   if (g.scrollY < 0) g.scrollY = 0;
@@ -1044,7 +1239,7 @@ void ClampScroll() {
 
 void SyncScrollBar() {
   if (!g.scroll) return;
-  int content = static_cast<int>(g.rows.size()) * S(36);
+  int content = static_cast<int>(g.rows.size()) * RowH();
   int view = Max(1, g.lay.treeBot - g.lay.treeTop);
   SCROLLINFO si{};
   si.cbSize = sizeof(si);
@@ -1066,9 +1261,9 @@ void InvalidateAll();
 void PlaceChildren() {
   if (!g.search) return;
   RECT s = g.lay.search;
-  int insetL = S(28);
+  int insetL = S(30);
   int insetR = S(10);
-  int insetV = S(5);
+  int insetV = S(6);
   MoveWindow(g.search, s.left + insetL, s.top + insetV,
              Max(1, s.right - s.left - insetL - insetR),
              Max(1, s.bottom - s.top - insetV * 2), TRUE);
@@ -1088,11 +1283,13 @@ void PlaceChildren() {
     RECT t = g.lay.titleEd;
     RECT f = g.lay.folderEd;
     RECT b = g.lay.bodyEd;
-    int px = S(8);
-    MoveWindow(g.titleEd, t.left + px, t.top, Max(1, t.right - t.left - px * 2), Max(1, t.bottom - t.top), TRUE);
-    MoveWindow(g.folderEd, f.left + px, f.top, Max(1, f.right - f.left - px * 2), Max(1, f.bottom - f.top), TRUE);
-    MoveWindow(g.bodyEd, b.left + px, b.top + S(2), Max(1, b.right - b.left - px * 2),
-               Max(1, b.bottom - b.top - S(4)), TRUE);
+    int px = S(9);
+    int py = S(4);
+    int ih = Max(1, t.bottom - t.top - py * 2);
+    MoveWindow(g.titleEd, t.left + px, t.top + py, Max(1, t.right - t.left - px * 2), ih, TRUE);
+    MoveWindow(g.folderEd, f.left + px, f.top + py, Max(1, f.right - f.left - px * 2), ih, TRUE);
+    MoveWindow(g.bodyEd, b.left + px, b.top + py, Max(1, b.right - b.left - px * 2),
+               Max(1, b.bottom - b.top - py * 2), TRUE);
   }
   SyncScrollBar();
   PlaceRename();
@@ -1116,7 +1313,7 @@ bool RowVisible(uint32_t id) {
 }
 
 void EnsureVisible(uint32_t id) {
-  int rowH = S(36);
+  int rowH = RowH();
   int view = Max(1, g.lay.treeBot - g.lay.treeTop);
   for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
     if (g.rows[i].type != RowType::Node || g.rows[i].id != id) continue;
@@ -1129,7 +1326,7 @@ void EnsureVisible(uint32_t id) {
 }
 
 void ScrollToFirstDoing() {
-  int rowH = S(36);
+  int rowH = RowH();
   for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
     if (g.rows[i].type != RowType::Node) continue;
     Node* n = Find(g.rows[i].id);
@@ -1145,60 +1342,59 @@ Geom GeomOf(HDC dc, int idx) {
   Geom gm{};
   if (idx < 0 || idx >= static_cast<int>(g.rows.size())) return gm;
   const Row& r = g.rows[idx];
-  int rowH = S(36);
+  int rowH = RowH();
   int top = g.lay.treeTop + idx * rowH - g.scrollY;
   int right = g.lay.treeRight;
   gm.row = R(0, top, right, rowH);
-  int x = S(8) + r.depth * S(16);
+  int x = S(10) + r.depth * S(18);
   gm.arrow = R(x, top + (rowH - S(16)) / 2, S(16), S(16));
   if (r.type == RowType::DoneHead) {
     gm.hasArrow = true;
-    gm.title = R(x + S(18), top, Max(0, right - S(8) - (x + S(18))), rowH);
+    gm.title = R(x + S(20), top, Max(0, right - S(10) - (x + S(20))), rowH);
     return gm;
   }
   Node* n = Find(r.id);
   if (!n) return gm;
   gm.hasArrow = HasChild(n->id);
-  x += S(18);
-  int dot = S(10);
+  x += S(20);
+  int dot = S(7);
   const wchar_t* st = StatusText(n->status);
-  int stw = TextW(dc, st);
-  gm.status = R(x, top, dot + S(4) + stw, rowH);
-  x += dot + S(4) + stw + S(8);
+  int stw = TextWF(dc, g.fontSmall, st);
+  gm.status = R(x, top, dot + S(7) + stw, rowH);
+  x += dot + S(7) + stw + S(12);
 
   gm.changed = n->updated > n->viewed;
-  int cluster = right - S(8);
+  int cluster = right - S(10);
   if (gm.changed) {
-    int d = S(8);
+    int d = S(7);
     gm.dot = R(cluster - d, top + (rowH - d) / 2, d, d);
-    cluster -= S(16);
+    cluster -= S(14);
   }
   gm.hasFolder = !n->folder.empty();
+  int bw = S(26);
+  int by = top + (rowH - bw) / 2;
   if (gm.hasFolder) {
-    int w = S(24);
-    int by = top + (rowH - w) / 2;
-    gm.folder = R(cluster - w, by, w, w);
-    cluster -= w + S(2);
+    gm.folder = R(cluster - bw, by, bw, bw);
+    cluster -= bw + S(2);
   }
   bool hover = g.hotRow == idx && !g.dragging;
   gm.hasAdd = hover && n->kind != Kind::Work;
+  int abw = S(22);
   if (hover) {
     auto place = [&](RECT& rc) {
-      int w = S(24);
-      int by = top + (rowH - w) / 2;
-      rc = R(cluster - w, by, w, w);
-      cluster -= w + S(2);
+      rc = R(cluster - abw, by, abw, abw);
+      cluster -= abw + S(1);
     };
     place(gm.del);
     place(gm.ren);
     if (gm.hasAdd) place(gm.add);
   }
-  gm.countN = (n->kind == Kind::Work) ? 0 : CachedCount(n->id);
+  gm.countN = (n->kind == Kind::Work || hover) ? 0 : CachedCount(n->id);
   int countW = 0;
   wchar_t cbuf[16]{};
   if (gm.countN > 0) {
     swprintf_s(cbuf, L"%d", gm.countN);
-    countW = TextW(dc, cbuf) + S(8);
+    countW = TextWF(dc, g.fontSmall, cbuf) + S(10);
   }
   int titleRight = cluster - countW - S(4);
   if (titleRight < x) titleRight = x;
@@ -1241,7 +1437,7 @@ int RowIndexAt(POINT pt) {
   if (pt.y < g.lay.treeTop || pt.y >= g.lay.treeBot) return -1;
   int y = pt.y - g.lay.treeTop + g.scrollY;
   if (y < 0) return -1;
-  int idx = y / S(36);
+  int idx = y / RowH();
   if (idx < 0 || idx >= static_cast<int>(g.rows.size())) return -1;
   return idx;
 }
@@ -1262,11 +1458,7 @@ Hit HitTest(POINT pt) {
     h.kind = HitKind::NewTheme;
     return h;
   }
-  if (PtInRect(&g.lay.collapseAll, pt)) { h.kind = HitKind::CollapseAll; return h; }
-  if (PtInRect(&g.lay.expandAll, pt)) { h.kind = HitKind::ExpandAll; return h; }
-  if (PtInRect(&g.lay.pin, pt)) { h.kind = HitKind::PinBtn; return h; }
-  if (PtInRect(&g.lay.lock, pt)) { h.kind = HitKind::LockBtn; return h; }
-  if (PtInRect(&g.lay.lang, pt)) { h.kind = HitKind::LangBtn; return h; }
+  if (PtInRect(&g.lay.more, pt)) { h.kind = HitKind::MoreBtn; return h; }
   if (PtInRect(&g.lay.filter, pt)) { h.kind = HitKind::FilterBtn; return h; }
   if (g.nodes.empty() && PtInRect(&g.lay.emptyBtn, pt)) { h.kind = HitKind::Empty; return h; }
   int idx = RowIndexAt(pt);
@@ -1416,7 +1608,7 @@ void BeginRename(uint32_t id) {
                                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_BORDER,
                                x, y, w, h, g.hwnd, reinterpret_cast<HMENU>(103), g.inst, nullptr);
   SendMessageW(g.renameEd, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
-  SetWindowTheme(g.renameEd, L"", L"");
+  ThemeControl(g.renameEd);
   SetWindowSubclass(g.renameEd, SubEdit, 1, 0);
   SetWindowTextW(g.renameEd, n->title.c_str());
   SendMessageW(g.renameEd, EM_SETSEL, 0, -1);
@@ -1479,7 +1671,7 @@ void UpdateDrop(POINT pt) {
     sibs.push_back(i);
   }
   if (sibs.empty()) return;
-  int rowH = S(36);
+  int rowH = RowH();
   int gap = static_cast<int>(sibs.size());
   for (int i = 0; i < static_cast<int>(sibs.size()); ++i) {
     int top = g.lay.treeTop + sibs[i] * rowH - g.scrollY;
@@ -1516,7 +1708,7 @@ LRESULT CALLBACK ModalProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       RECT c{};
       GetClientRect(h, &c);
       int bw = S(96);
-      int bh = S(28);
+      int bh = CtrlH();
       int by = c.bottom - bh - S(12);
       HWND cancel = CreateWindowExW(0, L"BUTTON", Tr(StrCancel),
                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
@@ -1533,6 +1725,8 @@ LRESULT CALLBACK ModalProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       SendMessageW(cancel, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
       SendMessageW(ok, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
       SendMessageW(label, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+      ThemeControl(cancel);
+      ThemeControl(ok);
       return 0;
     }
     case WM_COMMAND:
@@ -1547,6 +1741,12 @@ LRESULT CALLBACK ModalProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (st) st->alive = false;
       DestroyWindow(h);
       return 0;
+    case WM_ERASEBKGND: {
+      RECT c{};
+      GetClientRect(h, &c);
+      FillRect(reinterpret_cast<HDC>(w), &c, g.brBg);
+      return 1;
+    }
     case WM_CTLCOLORSTATIC: {
       SetTextColor(reinterpret_cast<HDC>(w), kText);
       SetBkColor(reinterpret_cast<HDC>(w), kBg);
@@ -1802,6 +2002,38 @@ void ShowFilterMenu() {
   }
 }
 
+void ShowMoreMenu() {
+  HMENU m = CreatePopupMenu();
+  AppendMenuW(m, MF_STRING, 1, Tr(StrCollapseAll));
+  AppendMenuW(m, MF_STRING, 2, Tr(StrExpandAll));
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING | (g.topmost ? MF_CHECKED : 0), 3, Tr(StrPin));
+  AppendMenuW(m, MF_STRING | (g.locked ? MF_CHECKED : 0), 4, Tr(StrLock));
+  AppendMenuW(m, MF_STRING, 5, Tr(StrLang));
+  HMENU skins = CreatePopupMenu();
+  AppendMenuW(skins, MF_STRING | (g.skin < 0 ? MF_CHECKED : 0), 10, Tr(StrThemeAuto));
+  for (int i = 0; i < kSkinCount; ++i) {
+    AppendMenuW(skins, MF_STRING | (g.skin == i ? MF_CHECKED : 0), static_cast<UINT_PTR>(11 + i),
+                SkinName(i));
+  }
+  AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(skins), Tr(StrTheme));
+  POINT p{g.lay.more.left, g.lay.more.bottom};
+  ClientToScreen(g.hwnd, &p);
+  int cmd =
+      TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, g.hwnd, nullptr);
+  DestroyMenu(m);
+  switch (cmd) {
+    case 1: SetAllCollapsed(true); return;
+    case 2: SetAllCollapsed(false); return;
+    case 3: ToggleTopmost(); return;
+    case 4: ToggleLock(); return;
+    case 5: ToggleLang(); return;
+    case 10: SetSkin(-1); return;
+    default: break;
+  }
+  if (cmd >= 11 && cmd < 11 + kSkinCount) SetSkin(cmd - 11);
+}
+
 void ShowContextMenu(uint32_t id, POINT screen) {
   Node* n = Find(id);
   if (!n) return;
@@ -1854,7 +2086,7 @@ void MoveCursor(int dir) {
   if (g.rows[i].type == RowType::Node) SelectNode(g.rows[i].id, true);
   else {
     EnsureVisible(0);
-    int rowH = S(36);
+    int rowH = RowH();
     int y = i * rowH;
     int view = Max(1, g.lay.treeBot - g.lay.treeTop);
     if (y < g.scrollY) g.scrollY = y;
@@ -1932,12 +2164,8 @@ void UpdateTip(POINT pt) {
   std::wstring text;
   if (!g.dragging) {
     switch (g.hot.kind) {
-      case HitKind::PinBtn: text = Tr(StrPin); break;
-      case HitKind::NewTheme: text = Tr(StrAddTheme); break;
-      case HitKind::CollapseAll: text = Tr(StrCollapseAll); break;
-      case HitKind::ExpandAll: text = Tr(StrExpandAll); break;
-      case HitKind::LockBtn: text = Tr(StrLock); break;
-      case HitKind::LangBtn: text = Tr(StrLang); break;
+      case HitKind::NewTheme: text = Tr(StrNew); break;
+      case HitKind::MoreBtn: text = Tr(StrMore); break;
       case HitKind::FilterBtn: text = FilterLabel(); break;
       case HitKind::Add: text = Tr(StrAdd); break;
       case HitKind::Rename: text = Tr(StrRename); break;
@@ -2061,38 +2289,6 @@ void DrawFunnel(HDC dc, RECT rc, HPEN pen) {
   Poly(dc, pen, rc, xy, 7);
 }
 
-void DrawPin(HDC dc, RECT rc, HPEN pen) {
-  Ring(dc, pen, rc, 8, 6, 3);
-  const int stem[] = {8, 9, 8, 14};
-  Poly(dc, pen, rc, stem, 2);
-}
-
-void DrawLock(HDC dc, RECT rc, HPEN pen, bool closed) {
-  const int body[] = {4, 8, 12, 8, 12, 14, 4, 14, 4, 8};
-  Poly(dc, pen, rc, body, 5);
-  if (closed) {
-    const int sh[] = {5, 8, 5, 5, 7, 3, 9, 3, 11, 5, 11, 8};
-    Poly(dc, pen, rc, sh, 6);
-  } else {
-    const int sh[] = {5, 8, 5, 5, 7, 3, 11, 3, 13, 5, 13, 7};
-    Poly(dc, pen, rc, sh, 6);
-  }
-}
-
-void DrawChevrons(HDC dc, RECT rc, HPEN pen, bool down) {
-  if (down) {
-    const int a[] = {3, 4, 8, 8, 13, 4};
-    const int b[] = {3, 9, 8, 13, 13, 9};
-    Poly(dc, pen, rc, a, 3);
-    Poly(dc, pen, rc, b, 3);
-  } else {
-    const int a[] = {3, 7, 8, 3, 13, 7};
-    const int b[] = {3, 12, 8, 8, 13, 12};
-    Poly(dc, pen, rc, a, 3);
-    Poly(dc, pen, rc, b, 3);
-  }
-}
-
 void DrawChevron(HDC dc, RECT rc, bool expanded) {
   if (expanded) {
     const int xy[] = {4, 6, 8, 10, 12, 6};
@@ -2125,6 +2321,16 @@ void TextIn(HDC dc, RECT rc, const wchar_t* s, COLORREF c, UINT fmt) {
   DrawTextW(dc, s, -1, &rc, fmt | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER);
 }
 
+void TextInF(HDC dc, RECT rc, const wchar_t* s, COLORREF c, UINT fmt, HFONT f) {
+  if (!f) {
+    TextIn(dc, rc, s, c, fmt);
+    return;
+  }
+  HFONT old = static_cast<HFONT>(SelectObject(dc, f));
+  TextIn(dc, rc, s, c, fmt);
+  SelectObject(dc, old);
+}
+
 void PaintRow(HDC dc, int idx) {
   Geom gm = GeomOf(dc, idx);
   if (gm.row.bottom < g.lay.treeTop || gm.row.top > g.lay.treeBot) return;
@@ -2132,38 +2338,60 @@ void PaintRow(HDC dc, int idx) {
   bool hot = idx == g.hotRow;
   bool selected = (r.type == RowType::Node && r.id == g.sel) ||
                   (r.type == RowType::DoneHead && idx == g.cursor);
-  if (selected) FillRect(dc, &gm.row, g.brSel);
-  else if (hot) FillRect(dc, &gm.row, g.brHover);
+  const int rad = SkinRadius() - S(2);
+  if (r.type == RowType::Node && r.depth > 0 && !selected) {
+    HPEN oldGuide = static_cast<HPEN>(SelectObject(dc, g.penLine));
+    for (int dpt = 0; dpt < r.depth; ++dpt) {
+      int gx = S(10) + dpt * S(18) + S(8);
+      MoveToEx(dc, gx, gm.row.top, nullptr);
+      LineTo(dc, gx, gm.row.bottom - 1);
+    }
+    SelectObject(dc, oldGuide);
+  }
+  RECT band = gm.row;
+  band.left += S(6);
+  band.right -= S(6);
+  band.top += S(1);
+  band.bottom -= S(1);
+  if (selected) {
+    RoundFill(dc, band, g.brSel, g.penNull, rad);
+    RECT bar{gm.row.left + S(6), gm.row.top + S(9), gm.row.left + S(9), gm.row.bottom - S(9)};
+    if (bar.bottom > bar.top) RoundFill(dc, bar, g.brAccent, g.penNull, S(3));
+  } else if (hot) {
+    RoundFill(dc, band, g.brHover, g.penNull, rad);
+  }
 
   if (r.type == RowType::DoneHead) {
     DrawChevron(dc, gm.arrow, DoneIsOpen(r.id));
     wchar_t buf[64];
     swprintf_s(buf, Tr(StrDoneSection), r.doneCount);
-    TextIn(dc, gm.title, buf, kMuted, DT_LEFT | DT_END_ELLIPSIS);
+    TextInF(dc, gm.title, buf, kMuted, DT_LEFT | DT_END_ELLIPSIS, g.fontSmall);
     return;
   }
   Node* n = Find(r.id);
   if (!n) return;
   if (gm.hasArrow) DrawChevron(dc, gm.arrow, !n->collapsed);
-  RECT dot = gm.status;
-  int d = S(10);
-  int dy = gm.row.top + (S(36) - d) / 2;
-  RECT dr{dot.left, dy, dot.left + d, dy + d};
+  int rowTop = gm.row.top;
+  int rowBottom = gm.row.bottom;
+  int d = S(7);
+  int dy = rowTop + (rowBottom - rowTop - d) / 2;
+  RECT dr{gm.status.left, dy, gm.status.left + d, dy + d};
   Dot(dc, dr, StatusBrush(n->status));
   RECT st = gm.status;
-  st.left += d + S(4);
-  TextIn(dc, st, StatusText(n->status), StatusColor(n->status), DT_LEFT | DT_END_ELLIPSIS);
+  st.left += d + S(7);
+  TextInF(dc, st, StatusText(n->status), kMuted, DT_LEFT | DT_END_ELLIPSIS, g.fontSmall);
   const wchar_t* title = n->title.empty() ? Tr(StrUntitled) : n->title.c_str();
-  TextIn(dc, gm.title, title, n->title.empty() ? kMuted : kText, DT_LEFT | DT_END_ELLIPSIS);
+  bool dimmed = n->title.empty() || n->status == Status::Done;
+  TextIn(dc, gm.title, title, dimmed ? kMuted : kText, DT_LEFT | DT_END_ELLIPSIS);
   if (gm.countN > 0) {
     wchar_t cbuf[16];
     swprintf_s(cbuf, L"%d", gm.countN);
-    TextIn(dc, gm.count, cbuf, kMuted, DT_LEFT);
+    TextInF(dc, gm.count, cbuf, kMuted, DT_LEFT, g.fontSmall);
   }
   auto ibtn = [&](RECT rc, HitKind kind, int which) {
     if (rc.right <= rc.left) return;
     bool on = hot && g.hot.kind == kind;
-    if (on) RoundFill(dc, rc, g.brWhite, g.penNull, S(6));
+    if (on) RoundFill(dc, rc, g.brHover, g.penNull, rad);
     HPEN pen = on ? g.penText : g.penMuted;
     RECT box = IconBox(rc);
     if (which == 0) DrawPlus(dc, box, pen);
@@ -2172,7 +2400,7 @@ void PaintRow(HDC dc, int idx) {
   };
   if (gm.hasFolder) {
     bool on = hot && g.hot.kind == HitKind::Folder;
-    if (on) RoundFill(dc, gm.folder, g.brWhite, g.penNull, S(6));
+    if (on) RoundFill(dc, gm.folder, g.brHover, g.penNull, rad);
     bool bound = FindTool(n->tool) != nullptr;
     DrawFolder(dc, IconBox(gm.folder), (on || bound) ? g.penOn : g.penMuted);
   }
@@ -2185,40 +2413,54 @@ void PaintRow(HDC dc, int idx) {
 void PaintAll(HDC dc, const RECT& client) {
   FillRect(dc, &client, g.brBg);
   SetBkMode(dc, TRANSPARENT);
-  RECT mark{S(14), g.lay.pin.top + S(10), S(22), g.lay.pin.top + S(18)};
-  Dot(dc, mark, g.brDoing);
-  RECT appRc = R(S(28), g.lay.addTheme.top, Max(S(40), g.lay.addTheme.left - S(36)), S(28));
-  TextIn(dc, appRc, Tr(StrApp), kText, DT_LEFT);
-  auto iconBtn = [&](RECT rc, bool on, bool hot) {
-    if (on) RoundFill(dc, rc, g.brSel, g.penNull, S(8));
-    else if (hot) RoundFill(dc, rc, g.brHover, g.penNull, S(8));
-  };
-  iconBtn(g.lay.addTheme, false, g.hot.kind == HitKind::NewTheme);
-  iconBtn(g.lay.collapseAll, false, g.hot.kind == HitKind::CollapseAll);
-  iconBtn(g.lay.expandAll, false, g.hot.kind == HitKind::ExpandAll);
-  iconBtn(g.lay.pin, g.topmost, g.hot.kind == HitKind::PinBtn);
-  iconBtn(g.lay.lock, g.locked, g.hot.kind == HitKind::LockBtn);
-  DrawPlus(dc, IconBox(g.lay.addTheme), g.penOn);
-  DrawChevrons(dc, IconBox(g.lay.collapseAll), g.hot.kind == HitKind::CollapseAll ? g.penText : g.penMuted, false);
-  DrawChevrons(dc, IconBox(g.lay.expandAll), g.hot.kind == HitKind::ExpandAll ? g.penText : g.penMuted, true);
-  DrawPin(dc, IconBox(g.lay.pin), g.topmost ? g.penOn : g.penMuted);
-  DrawLock(dc, IconBox(g.lay.lock), g.locked ? g.penOn : g.penMuted, g.locked);
-  if (g.hot.kind == HitKind::LangBtn) RoundFill(dc, g.lay.lang, g.brHover, g.penNull, S(8));
-  TextIn(dc, g.lay.lang, Tr(StrLang), kText, DT_CENTER);
-  if (g.hot.kind == HitKind::FilterBtn) RoundFill(dc, g.lay.filter, g.brHover, g.penNull, S(8));
+  const int rad = SkinRadius();
+  const int btnRad = Max(S(6), rad - S(2));
+  int brandMid = (g.lay.addTheme.top + g.lay.addTheme.bottom) / 2;
+  RECT mark{S(15), brandMid - S(5), S(25), brandMid + S(5)};
+  Dot(dc, mark, g.brAccent);
+  RECT appRc = R(S(31), g.lay.addTheme.top, Max(S(40), g.lay.more.left - S(37)), CtrlH());
+  TextInF(dc, appRc, Tr(StrApp), kText, DT_LEFT, g.fontTitle);
+
+  bool newHot = g.hot.kind == HitKind::NewTheme;
+  RoundFill(dc, g.lay.addTheme, newHot ? g.brAccent : g.brAccent, g.penNull, btnRad);
+  RECT np{g.lay.addTheme.left + S(12), brandMid - S(7), g.lay.addTheme.left + S(26),
+          brandMid + S(7)};
+  DrawPlus(dc, np, g.penWhite);
+  RECT nt = g.lay.addTheme;
+  nt.left += S(30);
+  TextInF(dc, nt, Tr(StrNew), kOnAccent, DT_LEFT, g.fontSmall);
+
+  if (g.hot.kind == HitKind::MoreBtn) {
+    RoundFill(dc, g.lay.more, g.brHover, g.penNull, btnRad);
+  }
+  int mx = (g.lay.more.left + g.lay.more.right) / 2;
+  int my = (g.lay.more.top + g.lay.more.bottom) / 2;
+  HPEN morePen = g.hot.kind == HitKind::MoreBtn ? g.penText : g.penMuted;
+  HPEN oldMore = static_cast<HPEN>(SelectObject(dc, morePen));
+  for (int i = -1; i <= 1; ++i) {
+    MoveToEx(dc, mx + i * S(5), my, nullptr);
+    LineTo(dc, mx + i * S(5), my + 1);
+  }
+  SelectObject(dc, oldMore);
+
+  if (g.hot.kind == HitKind::FilterBtn) RoundFill(dc, g.lay.filter, g.brHover, g.penNull, btnRad);
   RECT fr = g.lay.filter;
   int fh = fr.bottom - fr.top;
-  RECT funnel{fr.left + S(8), fr.top + (fh - S(16)) / 2, fr.left + S(24), fr.top + (fh - S(16)) / 2 + S(16)};
+  RECT funnel{fr.left + S(10), fr.top + (fh - S(16)) / 2, fr.left + S(26),
+              fr.top + (fh - S(16)) / 2 + S(16)};
   DrawFunnel(dc, funnel, g.penMuted);
   RECT ftxt = fr;
-  ftxt.left += S(30);
+  ftxt.left += S(32);
   ftxt.right -= S(26);
-  TextIn(dc, ftxt, FilterLabel().c_str(), kText, DT_LEFT | DT_NOCLIP);
-  RECT fch{fr.right - S(22), fr.top + (fh - S(16)) / 2, fr.right - S(6), fr.top + (fh - S(16)) / 2 + S(16)};
+  TextInF(dc, ftxt, FilterLabel().c_str(), kText, DT_LEFT | DT_NOCLIP, g.fontSmall);
+  RECT fch{fr.right - S(22), fr.top + (fh - S(16)) / 2, fr.right - S(6),
+           fr.top + (fh - S(16)) / 2 + S(16)};
   DrawChevron(dc, fch, true);
-  RoundFill(dc, g.lay.search, g.brWhite, g.penNull, S(8));
-  RECT mag{g.lay.search.left + S(8), g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2,
-           g.lay.search.left + S(24), g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2 + S(16)};
+  RoundFill(dc, g.lay.search, g.brWhite, g.penLine, rad);
+  RECT mag{g.lay.search.left + S(10),
+           g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2,
+           g.lay.search.left + S(26),
+           g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2 + S(16)};
   DrawSearch(dc, mag, g.penMuted);
 
   RECT line{0, g.lay.treeTop - 1, client.right, g.lay.treeTop};
@@ -2229,20 +2471,20 @@ void PaintAll(HDC dc, const RECT& client) {
   IntersectClipRect(dc, 0, g.lay.treeTop, g.lay.treeRight, g.lay.treeBot);
   if (g.nodes.empty()) {
     RECT hint = g.lay.emptyBtn;
-    hint.top -= S(28);
+    hint.top -= S(30);
     hint.bottom = g.lay.emptyBtn.top;
     hint.left = S(12);
     hint.right = client.right - S(12);
     TextIn(dc, hint, Tr(StrEmpty), kMuted, DT_CENTER);
-    RoundFill(dc, g.lay.emptyBtn, g.brDoing, g.penNull, S(8));
-    RECT plus{g.lay.emptyBtn.left + S(10),
+    RoundFill(dc, g.lay.emptyBtn, g.brAccent, g.penNull, rad);
+    RECT plus{g.lay.emptyBtn.left + S(14),
               g.lay.emptyBtn.top + (g.lay.emptyBtn.bottom - g.lay.emptyBtn.top - S(16)) / 2,
-              g.lay.emptyBtn.left + S(26),
+              g.lay.emptyBtn.left + S(30),
               g.lay.emptyBtn.top + (g.lay.emptyBtn.bottom - g.lay.emptyBtn.top - S(16)) / 2 + S(16)};
     DrawPlus(dc, plus, g.penWhite);
     RECT et = g.lay.emptyBtn;
-    et.left += S(18);
-    TextIn(dc, et, Tr(StrAddTheme), kWhite, DT_CENTER);
+    et.left += S(22);
+    TextIn(dc, et, Tr(StrAddTheme), kOnAccent, DT_CENTER);
   } else if (g.rows.empty()) {
     RECT hint{S(12), g.lay.treeTop, client.right - S(12), g.lay.treeBot};
     TextIn(dc, hint, Tr(StrNoMatch), kMuted, DT_CENTER);
@@ -2250,36 +2492,34 @@ void PaintAll(HDC dc, const RECT& client) {
     for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) PaintRow(dc, i);
     if (g.dragging && g.dragMoved && g.dragMarkY >= g.lay.treeTop && g.dragMarkY <= g.lay.treeBot) {
       HPEN old = static_cast<HPEN>(SelectObject(dc, g.penAccent));
-      MoveToEx(dc, S(8), g.dragMarkY, nullptr);
-      LineTo(dc, g.lay.treeRight - S(8), g.dragMarkY);
+      MoveToEx(dc, S(10), g.dragMarkY, nullptr);
+      LineTo(dc, g.lay.treeRight - S(10), g.dragMarkY);
       SelectObject(dc, old);
     }
   }
   SelectClipRgn(dc, nullptr);
 
-  TextIn(dc, g.lay.titleLbl, Tr(StrTitle), kMuted, DT_LEFT);
-  TextIn(dc, g.lay.bodyLbl, Tr(StrBody), kMuted, DT_LEFT);
+  TextInF(dc, g.lay.titleLbl, Tr(StrTitle), kMuted, DT_LEFT, g.fontSmall);
+  TextInF(dc, g.lay.bodyLbl, Tr(StrBody), kMuted, DT_LEFT, g.fontSmall);
   if (!Find(g.sel)) {
     RECT hint = g.lay.titleEd;
     hint.bottom = g.lay.bodyEd.bottom;
     TextIn(dc, hint, Tr(StrSelect), kMuted, DT_LEFT);
   } else {
-    TextIn(dc, g.lay.folderLbl, Tr(StrFolder), kMuted, DT_LEFT);
-    RECT tb = g.lay.titleEd;
-    InflateRect(&tb, S(4), S(2));
-    RoundFill(dc, tb, g.brWhite, g.penNull, S(8));
-    RECT fb = g.lay.folderEd;
-    InflateRect(&fb, S(4), S(2));
-    RoundFill(dc, fb, g.brWhite, g.penNull, S(8));
+    TextInF(dc, g.lay.folderLbl, Tr(StrFolder), kMuted, DT_LEFT, g.fontSmall);
+    HWND focus = GetFocus();
+    bool tFocus = focus && focus == g.titleEd;
+    bool fFocus = focus && focus == g.folderEd;
+    bool bFocus = focus && focus == g.bodyEd;
+    RoundFill(dc, g.lay.titleEd, g.brWhite, tFocus ? g.penAccent : g.penLine, rad);
+    RoundFill(dc, g.lay.folderEd, g.brWhite, fFocus ? g.penAccent : g.penLine, rad);
     bool folderHot = g.hot.kind == HitKind::FolderBtn;
-    if (folderHot) RoundFill(dc, g.lay.folderBtn, g.brSel, g.penNull, S(8));
+    if (folderHot) RoundFill(dc, g.lay.folderBtn, g.brHover, g.penNull, btnRad);
     DrawFolder(dc, IconBox(g.lay.folderBtn), g.penOn);
     bool toolHot = g.hot.kind == HitKind::ToolBtn;
-    if (toolHot) RoundFill(dc, g.lay.toolBtn, g.brSel, g.penNull, S(8));
+    if (toolHot) RoundFill(dc, g.lay.toolBtn, g.brHover, g.penNull, btnRad);
     DrawRun(dc, IconBox(g.lay.toolBtn), toolHot ? g.penText : g.penMuted);
-    RECT bb = g.lay.bodyEd;
-    InflateRect(&bb, S(4), S(2));
-    RoundFill(dc, bb, g.brWhite, g.penNull, S(8));
+    RoundFill(dc, g.lay.bodyEd, g.brWhite, bFocus ? g.penAccent : g.penLine, rad);
   }
 }
 
@@ -2620,7 +2860,7 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                  pad + lw, y, width, rh, h, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
                                  g.inst, nullptr);
         SendMessageW(e, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
-        SetWindowTheme(e, L"", L"");
+        ThemeControl(e);
         return e;
       };
       auto button = [&](int id, const wchar_t* text, int x) {
@@ -2628,7 +2868,7 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, x, y - S(1), bw,
                                  bh, h, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g.inst, nullptr);
         SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
-        SetWindowTheme(b, L"", L"");
+        ThemeControl(b);
       };
 
       label(Tr(StrToolName));
@@ -2646,12 +2886,12 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       y += rh + S(6);
 
       HWND hint = CreateWindowExW(0, L"STATIC", Tr(StrToolHint), WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                  pad + lw, y, ew, S(36), h, nullptr, g.inst, nullptr);
+                                  pad + lw, y, ew, RowH(), h, nullptr, g.inst, nullptr);
       SendMessageW(hint, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
       y += S(40);
 
       st->prev = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                 pad, y, c.right - pad * 2, S(36), h, nullptr, g.inst, nullptr);
+                                 pad, y, c.right - pad * 2, RowH(), h, nullptr, g.inst, nullptr);
       SendMessageW(st->prev, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
       UpdateToolPreview(st);
       y += S(38);
@@ -2667,8 +2907,8 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(2)), g.inst, nullptr);
       SendMessageW(ok, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
       SendMessageW(cancel, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
-      SetWindowTheme(ok, L"", L"");
-      SetWindowTheme(cancel, L"", L"");
+      ThemeControl(ok);
+      ThemeControl(cancel);
       return 0;
     }
     case WM_COMMAND: {
@@ -2748,10 +2988,21 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (st) st->alive = false;
       DestroyWindow(h);
       return 0;
+    case WM_ERASEBKGND: {
+      RECT c{};
+      GetClientRect(h, &c);
+      FillRect(reinterpret_cast<HDC>(w), &c, g.brBg);
+      return 1;
+    }
     case WM_CTLCOLORSTATIC: {
       SetTextColor(reinterpret_cast<HDC>(w), kText);
       SetBkColor(reinterpret_cast<HDC>(w), kBg);
       return reinterpret_cast<LRESULT>(g.brBg);
+    }
+    case WM_CTLCOLOREDIT: {
+      SetTextColor(reinterpret_cast<HDC>(w), kText);
+      SetBkColor(reinterpret_cast<HDC>(w), kWhite);
+      return reinterpret_cast<LRESULT>(g.brWhite);
     }
     default: break;
   }
@@ -2943,11 +3194,7 @@ void ShowToolMenu() {
 
 void OnClick(Hit h, POINT pt) {
   switch (h.kind) {
-    case HitKind::PinBtn: ToggleTopmost(); return;
-    case HitKind::LockBtn: ToggleLock(); return;
-    case HitKind::CollapseAll: SetAllCollapsed(true); return;
-    case HitKind::ExpandAll: SetAllCollapsed(false); return;
-    case HitKind::LangBtn: ToggleLang(); return;
+    case HitKind::MoreBtn: ShowMoreMenu(); return;
     case HitKind::FilterBtn: ShowFilterMenu(); return;
     case HitKind::Empty:
     case HitKind::NewTheme: AddNode(0, Kind::Theme); return;
@@ -3177,10 +3424,66 @@ void ToggleStartup() {
   Save();
 }
 
+const wchar_t* SkinName(int i) {
+  if (i < 0 || i >= kSkinCount) return L"";
+  return g.lang == Lang::En ? kSkins[i].nameEn : kSkins[i].nameZh;
+}
+
+void ApplyWindowChrome() {
+  if (!g.hwnd) return;
+  static HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+  if (!dwm) return;
+  using SetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  static SetAttrFn setAttr = reinterpret_cast<SetAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+  if (!setAttr) return;
+  constexpr DWORD kCorner = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE
+  constexpr DWORD kCaption = 20; // DWMWA_USE_IMMERSIVE_DARK_MODE
+  constexpr DWORD kBorder = 34;  // DWMWA_BORDER_COLOR
+  int round = 2;                 // DWMWCP_ROUND
+  setAttr(g.hwnd, kCorner, &round, sizeof(round));
+  BOOL dark = g.dark ? TRUE : FALSE;
+  setAttr(g.hwnd, kCaption, &dark, sizeof(dark));
+  COLORREF border = kLine;
+  setAttr(g.hwnd, kBorder, &border, sizeof(border));
+  SetWindowPos(g.hwnd, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+void SkinNativeControls() {  const wchar_t* theme = g.dark ? L"DarkMode_Explorer" : L"";
+  for (HWND h : {g.search, g.titleEd, g.folderEd, g.bodyEd}) {
+    if (!h) continue;
+    SetWindowTheme(h, theme, theme);
+    InvalidateRect(h, nullptr, TRUE);
+  }
+  if (g.scroll) {
+    SetWindowTheme(g.scroll, theme, theme);
+    InvalidateRect(g.scroll, nullptr, TRUE);
+  }
+}
+
+void SetSkin(int skin) {
+  if (skin == g.skin) return;
+  g.skin = skin;
+  ApplyPalette();
+  CreateBrushes();
+  SkinNativeControls();
+  ApplyWindowChrome();
+  Save();
+  Relayout();
+  InvalidateAll();
+}
+
 void ShowTrayMenu() {
   HMENU m = CreatePopupMenu();
   AppendMenuW(m, MF_STRING, 1, Tr(StrShow));
   AppendMenuW(m, MF_STRING | (g.startup ? MF_CHECKED : 0), 2, Tr(StrStartup));
+  HMENU skins = CreatePopupMenu();
+  AppendMenuW(skins, MF_STRING | (g.skin < 0 ? MF_CHECKED : 0), 10, Tr(StrThemeAuto));
+  for (int i = 0; i < kSkinCount; ++i) {
+    AppendMenuW(skins, MF_STRING | (g.skin == i ? MF_CHECKED : 0), static_cast<UINT_PTR>(11 + i),
+                SkinName(i));
+  }
+  AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(skins), Tr(StrTheme));
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, 3, Tr(StrExit));
   POINT p{};
@@ -3192,6 +3495,8 @@ void ShowTrayMenu() {
   PostMessageW(g.hwnd, WM_NULL, 0, 0);
   if (cmd == 1) ShowMain();
   else if (cmd == 2) ToggleStartup();
+  else if (cmd == 10) SetSkin(-1);
+  else if (cmd >= 11 && cmd < 11 + kSkinCount) SetSkin(cmd - 11);
   else if (cmd == 3) {
     g.quit = true;
     PostMessageW(g.hwnd, WM_CLOSE, 1, 0);
@@ -3204,8 +3509,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       g.hwnd = hwnd;
       g.dpi = static_cast<int>(GetDpiForWindow(hwnd));
       if (g.dpi < 96) g.dpi = 96;
+      ApplyPalette();
       CreateFontForDpi();
       CreateBrushes();
+      ApplyWindowChrome();
       INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
       InitCommonControlsEx(&icc);
       g.search = CreateWindowExW(0, L"EDIT", L"",
@@ -3218,7 +3525,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                    WS_CHILD | ES_AUTOHSCROLL | WS_TABSTOP,
                                    0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(105), g.inst, nullptr);
       g.bodyEd = CreateWindowExW(0, L"EDIT", L"",
-                                 WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP,
+                                 WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_TABSTOP,
                                  0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(102), g.inst, nullptr);
       g.scroll = CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | SBS_VERT,
                                  0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(104), g.inst, nullptr);
@@ -3228,6 +3535,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         SetWindowSubclass(h, SubEdit, 1, 0);
         SendMessageW(h, EM_SETLIMITTEXT, 100000, 0);
       }
+      SendMessageW(g.titleEd, WM_SETFONT, reinterpret_cast<WPARAM>(g.fontTitle), TRUE);
+      SkinNativeControls();
       SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(Tr(StrSearch)));
       g.tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
                               WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
@@ -3269,6 +3578,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       return 0;
     }
     case WM_SETTINGCHANGE:
+      if (lParam && wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"ImmersiveColorSet") == 0) {
+        if (g.skin < 0) {
+          ApplyPalette();
+          CreateBrushes();
+          SkinNativeControls();
+          ApplyWindowChrome();
+        }
+        Relayout();
+        InvalidateAll();
+        return 0;
+      }
       if (!lParam || wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"WindowMetrics") == 0) {
         CreateFontForDpi();
         Relayout();
@@ -3358,8 +3678,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         ScreenToClient(hwnd, &pt);
         Hit h = HitTest(pt);
         const wchar_t* cur = IDC_ARROW;
-        if (h.kind == HitKind::PinBtn || h.kind == HitKind::LockBtn || h.kind == HitKind::LangBtn ||
-            h.kind == HitKind::NewTheme || h.kind == HitKind::CollapseAll || h.kind == HitKind::ExpandAll ||
+        if (h.kind == HitKind::NewTheme || h.kind == HitKind::MoreBtn ||
             h.kind == HitKind::FilterBtn || h.kind == HitKind::Empty || h.kind == HitKind::Add ||
             h.kind == HitKind::Rename || h.kind == HitKind::Del || h.kind == HitKind::Status ||
             h.kind == HitKind::Folder || h.kind == HitKind::FolderBtn ||
@@ -3459,7 +3778,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       ScreenToClient(hwnd, &pt);
       if (pt.y >= g.lay.treeTop && pt.y < g.lay.treeBot) {
         int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-        g.scrollY -= (delta / WHEEL_DELTA) * S(36) * 3;
+        g.scrollY -= (delta / WHEEL_DELTA) * RowH() * 3;
         ClampScroll();
         SyncScrollBar();
         PlaceRename();
@@ -3474,7 +3793,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       si.fMask = SIF_ALL;
       GetScrollInfo(g.scroll, SB_CTL, &si);
       int pos = si.nPos;
-      int line = S(36);
+      int line = RowH();
       switch (LOWORD(wParam)) {
         case SB_LINEUP: pos -= line; break;
         case SB_LINEDOWN: pos += line; break;
