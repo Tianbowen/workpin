@@ -187,7 +187,6 @@ enum StrId : int {
   StrToolHint, StrAddToolTitle, StrEditToolTitle, StrExeFilter, StrToolNamePh,
   StrPreview, StrSampleFolder,
   StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto,
-  StrSetFolder, StrToggleDone, StrNoTool, StrManageTools, StrNoFolder, StrNoteHint, StrOpenHint,
   StrCount
 };
 
@@ -211,7 +210,6 @@ const wchar_t* kStr[2][StrCount] = {
     L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
     L"将执行： ", L"D:\\Work\\示例工程",
     L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）",
-    L"设置文件夹…", L"完成／取消完成", L"不指定工具", L"管理工具…", L"还没有文件夹，点这里选择", L"点这里写备注", L"单击展开备注，双击打开",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -232,7 +230,6 @@ const wchar_t* kStr[2][StrCount] = {
     L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
     L"Runs: ", L"D:\\Work\\sample-project",
     L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)",
-    L"Set folder...", L"Toggle done", L"No tool", L"Manage tools...", L"No folder yet, click to choose", L"Click to add a note", L"Click to expand, double-click to open",
   },
 };
 
@@ -258,22 +255,18 @@ struct Tool {
   std::wstring args = L"{path}";
 };
 
-enum class RowType : uint8_t { Card, Project, Task, Note, DoneHead };
+enum class RowType : uint8_t { Node, DoneHead };
 
 struct Row {
-  RowType type = RowType::Card;
+  RowType type = RowType::Node;
   uint32_t id = 0;
-  int h = 0;
-  int top = 0;
-  int count = 0;
-  bool first = false;
-  bool last = false;
+  int depth = 0;
+  int doneCount = 0;
 };
 
 enum class HitKind : uint8_t {
-  None, ScrollThumb, ScrollTrack, NewTheme, MoreBtn, Empty,
-  CardHead, CardAdd, Project, ProjectFolder, ProjectAdd,
-  TaskCheck, TaskTitle, TaskPlay, TaskNote, NotePath, NoteFolder, DoneHead
+  None, Row, Title, Arrow, Status, Add, Rename, Head, ScrollThumb, ScrollTrack,
+  Empty, FilterBtn, NewTheme, MoreBtn, Folder, FolderBtn, ToolBtn
 };
 
 struct Hit {
@@ -284,21 +277,18 @@ struct Hit {
 
 struct Geom {
   RECT row{};
-  RECT caret{};
-  RECT check{};
+  RECT arrow{};
+  RECT status{};
   RECT title{};
   RECT count{};
-  RECT folder{};
-  RECT play{};
-  RECT badge{};
   RECT add{};
-  RECT path{};
-  RECT editor{};
-  bool hasCaret = false;
-  bool hasCheck = false;
+  RECT ren{};
+  RECT dot{};
+  RECT folder{};
   bool hasFolder = false;
-  bool hasPlay = false;
-  bool hasBadge = false;
+  bool hasArrow = false;
+  bool hasAdd = false;
+  bool changed = false;
   int countN = 0;
 };
 
@@ -306,13 +296,22 @@ struct Layout {
   RECT addTheme{};
   RECT more{};
   RECT search{};
+  RECT filter{};
   RECT emptyBtn{};
-  RECT hint{};
+  RECT detailCard{};
+  RECT titleLbl{};
+  RECT titleEd{};
+  RECT folderLbl{};
+  RECT folderEd{};
+  RECT folderBtn{};
+  RECT toolBtn{};
+  RECT bodyLbl{};
+  RECT bodyEd{};
   RECT scroll{};
   int treeTop = 0;
   int treeBot = 0;
   int treeRight = 0;
-  int contentW = 0;
+  int detailTop = 0;
   bool needSb = false;
 };
 
@@ -375,6 +374,7 @@ struct App {
   bool trayOn = false;
   HICON trayIcon = nullptr;
   bool allowGeom = false;
+  Filter filter = Filter::All;
   std::wstring query;
   std::wstring queryFold;
 
@@ -385,8 +385,6 @@ struct App {
   std::vector<Node> undo;
   uint32_t maxId = 0;
   uint32_t sel = 0;
-  uint32_t expanded = 0;
-  int contentH = 0;
   int cursor = -1;
   int scrollY = 0;
   int hotRow = -1;
@@ -745,11 +743,23 @@ void OpenDone(uint32_t parent) {
 }
 
 bool SelfMatch(const Node* n) {
-  if (g.queryFold.empty()) return true;
-  std::wstring title = Fold(n->title);
-  std::wstring body = Fold(n->body);
-  return title.find(g.queryFold) != std::wstring::npos ||
-         body.find(g.queryFold) != std::wstring::npos;
+  if (!g.queryFold.empty()) {
+    std::wstring title = Fold(n->title);
+    std::wstring body = Fold(n->body);
+    if (title.find(g.queryFold) == std::wstring::npos &&
+        body.find(g.queryFold) == std::wstring::npos) {
+      return false;
+    }
+  }
+  switch (g.filter) {
+    case Filter::All: return true;
+    case Filter::Open: return n->status != Status::Done;
+    case Filter::Doing: return n->status == Status::Doing;
+    case Filter::Paused: return n->status == Status::Paused;
+    case Filter::Done: return n->status == Status::Done;
+    case Filter::Changed: return n->updated > n->viewed;
+  }
+  return true;
 }
 
 bool MarkVisible(uint32_t parent) {
@@ -764,72 +774,18 @@ bool MarkVisible(uint32_t parent) {
   return any;
 }
 
-int RowH(RowType type) {
-  switch (type) {
-    case RowType::Card: return S(42);
-    case RowType::Project: return S(32);
-    case RowType::Task: return S(30);
-    case RowType::Note: return S(104);
-    case RowType::DoneHead: return S(26);
-  }
-  return S(30);
-}
-
-void PushRow(RowType type, uint32_t id, int count = 0) {
-  Row r;
-  r.type = type;
-  r.id = id;
-  r.h = RowH(type);
-  r.count = count;
-  g.rows.push_back(r);
-}
-
-// 卡片流：客户 › 项目 › 任务；已完成的任务折叠进 DoneHead
-void EmitCards() {
-  for (Node* card : ChildrenOf(0)) {
-    if (!card->show) continue;
-    if (ChildrenOf(card->id).empty() && !SelfMatch(card)) continue;
-    size_t cardStart = g.rows.size();
-    PushRow(RowType::Card, card->id, CachedCount(card->id));
-    if (!card->collapsed) {
-      for (Node* proj : ChildrenOf(card->id)) {
-        if (!proj->show) continue;
-        PushRow(RowType::Project, proj->id, CachedCount(proj->id));
-        if (proj->collapsed) continue;
-        int doneCount = 0;
-        std::vector<Node*> doneTasks;
-        for (Node* task : ChildrenOf(proj->id)) {
-          if (!task->show) continue;
-          if (task->status == Status::Done) {
-            ++doneCount;
-            doneTasks.push_back(task);
-            continue;
-          }
-          PushRow(RowType::Task, task->id);
-          if (task->id == g.expanded) PushRow(RowType::Note, task->id);
-        }
-        if (doneCount > 0) {
-          PushRow(RowType::DoneHead, proj->id, doneCount);
-          if (DoneIsOpen(proj->id)) {
-            for (Node* task : doneTasks) {
-              PushRow(RowType::Task, task->id);
-              if (task->id == g.expanded) PushRow(RowType::Note, task->id);
-            }
-          }
-        }
-      }
-    }
-    if (g.rows.size() > cardStart) {
-      g.rows[cardStart].first = true;
-      g.rows.back().last = true;
-    }
+void Emit(uint32_t parent, int depth) {
+  for (Node* n : ChildrenOf(parent)) {
+    if (!n->show) continue;
+    g.rows.push_back(Row{RowType::Node, n->id, depth, 0});
+    if (!n->collapsed) Emit(n->id, depth + 1);
   }
 }
 
 void SyncCursor() {
   g.cursor = -1;
   for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
-    if (g.rows[i].id == g.sel && g.rows[i].type != RowType::Note) {
+    if (g.rows[i].type == RowType::Node && g.rows[i].id == g.sel) {
       g.cursor = i;
       return;
     }
@@ -839,23 +795,15 @@ void SyncCursor() {
 void Rebuild() {
   g.rows.clear();
   for (auto& n : g.nodes) n.show = false;
+  MarkVisible(0);
+  Emit(0, 0);
   g.counts.clear();
   for (const auto& n : g.nodes) {
     if (n.kind == Kind::Work) continue;
     g.counts.push_back({n.id, CountIncomplete(n.id)});
   }
-  MarkVisible(0);
-  EmitCards();
-  int y = 0;
-  for (auto& r : g.rows) {
-    r.top = y;
-    y += r.h;
-  }
-  g.contentH = y;
-  if (g.expanded && Find(g.expanded) == nullptr) g.expanded = 0;
   SyncCursor();
 }
-
 
 void ExpandStartup() {
   std::vector<uint32_t> seeds;
@@ -877,8 +825,19 @@ void ExpandStartup() {
   }
 }
 
+StrId FilterStr(Filter f) {
+  switch (f) {
+    case Filter::All: return StrAll;
+    case Filter::Open: return StrOpen;
+    case Filter::Doing: return StrDoing;
+    case Filter::Paused: return StrPaused;
+    case Filter::Done: return StrDone;
+    case Filter::Changed: return StrChanged;
+  }
+  return StrOpen;
+}
 
-
+std::wstring FilterLabel() { return Tr(FilterStr(g.filter)); }
 
 void CaptureRect() {
   if (!g.hwnd || IsIconic(g.hwnd)) return;
@@ -1301,32 +1260,72 @@ void CalcLayout() {
   int y1 = S(12);
   HDC dc = GetDC(g.hwnd);
   HFONT old = static_cast<HFONT>(SelectObject(dc, g.font));
+  std::wstring fl = FilterLabel();
   int newW = TextW(dc, Tr(StrNew)) + S(48);
   g.lay.addTheme = R(W - pad - newW, y1, newW, ctrl);
   g.lay.more = R(g.lay.addTheme.left - S(6) - ctrl, y1, ctrl, ctrl);
 
   int y2 = y1 + ctrl + S(10);
-  g.lay.search = R(pad, y2, Max(S(80), W - pad * 2), ctrl);
+  int filtText = TextW(dc, fl.c_str());
+  const Filter filtOpts[] = {Filter::All, Filter::Open, Filter::Doing,
+                             Filter::Paused, Filter::Done, Filter::Changed};
+  for (Filter f : filtOpts) filtText = Max(filtText, TextW(dc, Tr(FilterStr(f))));
+  int filtW = filtText + S(70);
+  g.lay.filter = R(W - pad - filtW, y2, filtW, ctrl);
+  int sw = g.lay.filter.left - S(8) - pad;
+  if (sw < S(40)) sw = S(40);
+  g.lay.search = R(pad, y2, sw, ctrl);
   g.lay.treeTop = y2 + ctrl + S(10);
-  g.lay.treeBot = H - S(6);
-  g.lay.contentW = W;
+
+  int detailH = S(268);
+  int minTree = S(72);
+  if (H - g.lay.treeTop - detailH < minTree) {
+    detailH = Max(S(210), H - g.lay.treeTop - minTree);
+  }
+  g.lay.detailTop = H - detailH;
+  g.lay.treeBot = g.lay.detailTop;
   int treeH = Max(1, g.lay.treeBot - g.lay.treeTop);
-  g.lay.needSb = g.contentH > treeH;
+  int content = static_cast<int>(g.rows.size()) * RowH();
+  g.lay.needSb = content > treeH;
   int sbW = S(12);
   g.lay.treeRight = W - (g.lay.needSb ? sbW : 0);
   g.lay.scroll = R(W - sbW, g.lay.treeTop, sbW, treeH);
 
+  const int cardInset = S(10);
+  g.lay.detailCard = R(cardInset, g.lay.detailTop + S(10), W - cardInset * 2,
+                       Max(S(120), H - g.lay.detailTop - S(20)));
+  const int cpad = S(14);
+  int x = g.lay.detailCard.left + cpad;
+  int innerW = Max(S(40), g.lay.detailCard.right - cpad - x);
+  int y = g.lay.detailCard.top + S(13);
+  g.lay.titleLbl = R(x, y, innerW, S(14));
+  y += S(16);
+  g.lay.titleEd = R(x, y, innerW, ctrl);
+  y += ctrl + S(14);
+  g.lay.folderLbl = R(x, y, innerW, S(14));
+  y += S(16);
+  int gap = S(6);
+  int sq = S(30);
+  g.lay.folderEd = R(x, y, Max(S(40), innerW - sq * 2 - gap * 2), ctrl);
+  g.lay.toolBtn = R(g.lay.folderEd.right + gap, y + (ctrl - sq) / 2, sq, sq);
+  g.lay.folderBtn = R(g.lay.toolBtn.right + gap, y + (ctrl - sq) / 2, sq, sq);
+  y += ctrl + S(14);
+  g.lay.bodyLbl = R(x, y, innerW, S(14));
+  y += S(17);
+  g.lay.bodyEd = R(x, y, innerW, Max(RowH(), g.lay.detailCard.bottom - S(13) - y));
+
   int ew = TextW(dc, Tr(StrAddTheme)) + S(52);
   int eh = S(34);
-  g.lay.emptyBtn = R(Max(S(10), (W - ew) / 2), g.lay.treeTop + Max(S(40), (treeH - eh) / 2), ew, eh);
-  g.lay.hint = R(S(14), g.lay.emptyBtn.top - S(30), Max(S(40), W - S(28)), S(24));
+  int ex = Max(pad, (W - ew) / 2);
+  int ey = g.lay.treeTop + Max(S(48), (treeH - eh) / 2);
+  g.lay.emptyBtn = R(ex, ey, ew, eh);
 
   SelectObject(dc, old);
   ReleaseDC(g.hwnd, dc);
 }
 
 void ClampScroll() {
-  int content = g.contentH;
+  int content = static_cast<int>(g.rows.size()) * RowH();
   int view = Max(1, g.lay.treeBot - g.lay.treeTop);
   int maxY = Max(0, content - view);
   if (g.scrollY < 0) g.scrollY = 0;
@@ -1337,7 +1336,7 @@ void InvalidateAll();
 
 int TreeViewH() { return Max(1, g.lay.treeBot - g.lay.treeTop); }
 
-int TreeContentH() { return g.contentH; }
+int TreeContentH() { return static_cast<int>(g.rows.size()) * RowH(); }
 
 int ScrollThumbH() {
   int view = TreeViewH();
@@ -1381,31 +1380,28 @@ void InvalidateAll();
 void PlaceChildren() {
   if (!g.search) return;
   RECT s = g.lay.search;
-  MoveWindow(g.search, s.left + S(30), s.top + S(6), Max(1, (s.right - s.left) - S(40)),
-             Max(1, (s.bottom - s.top) - S(12)), TRUE);
-  if (g.titleEd) ShowWindow(g.titleEd, SW_HIDE);
-  if (g.folderEd) ShowWindow(g.folderEd, SW_HIDE);
-
-  bool showNote = false;
-  HDC dc = GetDC(g.hwnd);
-  if (dc) {
-    HFONT old = static_cast<HFONT>(SelectObject(dc, g.font));
-    for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
-      if (g.rows[i].type != RowType::Note) continue;
-      Geom gm = GeomOf(dc, i);
-      RECT e = gm.editor;
-      int viewTop = g.lay.treeTop;
-      int viewBot = g.lay.treeBot;
-      if (e.right > e.left && e.top >= viewTop && e.bottom <= viewBot) {
-        MoveWindow(g.bodyEd, e.left, e.top, Max(1, e.right - e.left), Max(1, e.bottom - e.top), TRUE);
-        showNote = true;
-      }
-      break;
-    }
-    SelectObject(dc, old);
-    ReleaseDC(g.hwnd, dc);
+  int insetL = S(30);
+  int insetR = S(10);
+  int insetV = S(6);
+  MoveWindow(g.search, s.left + insetL, s.top + insetV,
+             Max(1, s.right - s.left - insetL - insetR),
+             Max(1, s.bottom - s.top - insetV * 2), TRUE);
+  bool show = g.sel != 0 && Find(g.sel) != nullptr;
+  ShowWindow(g.titleEd, show ? SW_SHOW : SW_HIDE);
+  ShowWindow(g.folderEd, show ? SW_SHOW : SW_HIDE);
+  ShowWindow(g.bodyEd, show ? SW_SHOW : SW_HIDE);
+  if (show) {
+    RECT t = g.lay.titleEd;
+    RECT f = g.lay.folderEd;
+    RECT b = g.lay.bodyEd;
+    int px = S(9);
+    int py = S(4);
+    int ih = Max(1, t.bottom - t.top - py * 2);
+    MoveWindow(g.titleEd, t.left + px, t.top + py, Max(1, t.right - t.left - px * 2), ih, TRUE);
+    MoveWindow(g.folderEd, f.left + px, f.top + py, Max(1, f.right - f.left - px * 2), ih, TRUE);
+    MoveWindow(g.bodyEd, b.left + px, b.top + py, Max(1, b.right - b.left - px * 2),
+               Max(1, b.bottom - b.top - py * 2), TRUE);
   }
-  ShowWindow(g.bodyEd, showNote ? SW_SHOW : SW_HIDE);
   PlaceRename();
 }
 
@@ -1421,174 +1417,106 @@ void InvalidateAll() {
 
 bool RowVisible(uint32_t id) {
   for (const auto& r : g.rows) {
-    if (r.id == id && r.type != RowType::Note) return true;
+    if (r.type == RowType::Node && r.id == id) return true;
   }
   return false;
 }
 
 void EnsureVisible(uint32_t id) {
+  int rowH = RowH();
   int view = Max(1, g.lay.treeBot - g.lay.treeTop);
-  for (const auto& r : g.rows) {
-    if (r.id != id || r.type == RowType::Note) continue;
-    if (r.top < g.scrollY) g.scrollY = r.top;
-    else if (r.top + r.h > g.scrollY + view) g.scrollY = r.top + r.h - view;
+  for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
+    if (g.rows[i].type != RowType::Node || g.rows[i].id != id) continue;
+    int y = i * rowH;
+    if (y < g.scrollY) g.scrollY = y;
+    else if (y + rowH > g.scrollY + view) g.scrollY = y + rowH - view;
     ClampScroll();
     return;
   }
 }
 
-void ScrollToStart() {
-  g.scrollY = 0;
-}
-
-
-std::wstring ToolBadge(const Tool* t) {
-  if (!t) return L"";
-  const std::wstring& n = t->name;
-  if (n.find(L"2022") != std::wstring::npos) return L"VS 2022";
-  if (n.find(L"2019") != std::wstring::npos) return L"VS 2019";
-  if (n.find(L"DevEco") != std::wstring::npos) return L"DevEco";
-  if (n.find(L"Code") != std::wstring::npos) return L"Code";
-  if (n.find(L"Visual Studio") != std::wstring::npos) return L"VS";
-  std::wstring s = n;
-  if (s.size() > 6) s = s.substr(0, 6) + L"…";
-  return s;
-}
-
-COLORREF ToolColor(const Tool* t) {
-  if (!t) return kMuted;
-  int idx = FindToolIndex(t->name);
-  static const COLORREF palette[] = {RGB(0x6E, 0x4F, 0xCB), RGB(0x0E, 0x86, 0xD4),
-                                     RGB(0x2B, 0xA7, 0x74), RGB(0xD9, 0x7A, 0x2B)};
-  if (idx < 0) idx = 0;
-  return palette[idx % 4];
+void ScrollToFirstDoing() {
+  int rowH = RowH();
+  for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
+    if (g.rows[i].type != RowType::Node) continue;
+    Node* n = Find(g.rows[i].id);
+    if (n && n->status == Status::Doing) {
+      g.scrollY = i * rowH;
+      ClampScroll();
+      return;
+    }
+  }
 }
 
 Geom GeomOf(HDC dc, int idx) {
   Geom gm{};
   if (idx < 0 || idx >= static_cast<int>(g.rows.size())) return gm;
   const Row& r = g.rows[idx];
-  int top = g.lay.treeTop + r.top - g.scrollY;
-  int left = S(10);
-  int right = g.lay.treeRight - S(10);
-  gm.row = R(0, top, g.lay.treeRight, r.h);
+  int rowH = RowH();
+  int top = g.lay.treeTop + idx * rowH - g.scrollY;
+  int right = g.lay.treeRight;
+  gm.row = R(0, top, right, rowH);
+  int x = S(10) + r.depth * S(18);
+  gm.arrow = R(x, top + (rowH - S(16)) / 2, S(16), S(16));
+  if (r.type == RowType::DoneHead) {
+    gm.hasArrow = true;
+    gm.title = R(x + S(20), top, Max(0, right - S(10) - (x + S(20))), rowH);
+    return gm;
+  }
   Node* n = Find(r.id);
   if (!n) return gm;
-  switch (r.type) {
-    case RowType::Card: {
-      int x = gm.row.left + S(28);
-      int cy = top + r.h / 2;
-      gm.count = R(right - S(76), top, S(40), r.h);
-      gm.add = R(right - S(30), cy - S(11), S(22), S(22));
-      gm.title = R(x, top, Max(0, gm.count.left - x - S(8)), r.h);
-      gm.countN = r.count;
-      break;
-    }
-    case RowType::Project: {
-      gm.hasCaret = true;
-      gm.caret = R(left + S(12), top + (r.h - S(16)) / 2, S(16), S(16));
-      int x = gm.caret.right + S(2);
-      gm.hasFolder = true;
-      gm.folder = R(right - S(26), top + (r.h - S(22)) / 2, S(22), S(22));
-      gm.count = R(gm.folder.left - S(42), top, S(38), r.h);
-      gm.title = R(x, top, Max(0, gm.count.left - x - S(6)), r.h);
-      gm.countN = r.count;
-      break;
-    }
-    case RowType::Task: {
-      gm.hasCheck = true;
-      gm.check = R(left + S(36), top + (r.h - S(14)) / 2, S(14), S(14));
-      int x = gm.check.right + S(9);
-      int edge = right;
-      const Tool* tool = FindTool(n->tool);
-      if (tool) {
-        gm.hasPlay = true;
-        gm.play = R(edge - S(22), top + (r.h - S(22)) / 2, S(22), S(22));
-        edge -= S(24);
-        gm.hasBadge = true;
-        int bw = TextWF(dc, g.fontSmall, ToolBadge(tool).c_str()) + S(14);
-        gm.badge = R(edge - bw, top + (r.h - S(17)) / 2, bw, S(17));
-        edge -= bw + S(6);
-      }
-      gm.title = R(x, top, Max(0, edge - x), r.h);
-      break;
-    }
-    case RowType::Note: {
-      int x = left + S(59);
-      gm.folder = R(right - S(22), top + S(2), S(20), S(20));
-      gm.path = R(x, top + S(2), Max(0, right - x - S(26)), S(20));
-      gm.editor = R(x, top + S(26), Max(S(40), right - x), r.h - S(32));
-      break;
-    }
-    case RowType::DoneHead: {
-      gm.title = R(left + S(59), top, Max(0, right - left - S(62)), r.h);
-      gm.countN = r.count;
-      break;
-    }
+  gm.hasArrow = HasChild(n->id);
+  x += S(20);
+  int dot = S(7);
+  const wchar_t* st = StatusText(n->status);
+  int stw = TextWF(dc, g.fontSmall, st);
+  gm.status = R(x, top, dot + S(7) + stw, rowH);
+  x += dot + S(7) + stw + S(12);
+
+  gm.changed = n->updated > n->viewed;
+  int cluster = right - S(10);
+  if (gm.changed) {
+    int d = S(7);
+    gm.dot = R(cluster - d, top + (rowH - d) / 2, d, d);
+    cluster -= S(14);
   }
+  gm.hasFolder = !n->folder.empty();
+  int bw = S(26);
+  int by = top + (rowH - bw) / 2;
+  if (gm.hasFolder) {
+    gm.folder = R(cluster - bw, by, bw, bw);
+    cluster -= bw + S(2);
+  }
+  bool hover = g.hotRow == idx && !g.dragging;
+  gm.hasAdd = hover && n->kind != Kind::Work;
+  if (hover) {
+    int abw = S(22);
+    auto place = [&](RECT& rc) {
+      rc = R(cluster - abw, by, abw, abw);
+      cluster -= abw + S(1);
+    };
+    place(gm.ren);
+    if (gm.hasAdd) place(gm.add);
+  }
+  gm.countN = (n->kind == Kind::Work || hover) ? 0 : CachedCount(n->id);
+  int countW = 0;
+  wchar_t cbuf[16]{};
+  if (gm.countN > 0) {
+    swprintf_s(cbuf, L"%d", gm.countN);
+    countW = TextWF(dc, g.fontSmall, cbuf) + S(10);
+  }
+  int titleRight = cluster - countW - S(4);
+  if (titleRight < x) titleRight = x;
+  gm.title = R(x, top, titleRight - x, rowH);
+  gm.count = R(titleRight, top, countW, rowH);
   return gm;
 }
-
-int RowIndexAt(POINT pt) {
-  if (pt.y < g.lay.treeTop || pt.y >= g.lay.treeBot) return -1;
-  int y = pt.y - g.lay.treeTop + g.scrollY;
-  for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
-    if (y >= g.rows[i].top && y < g.rows[i].top + g.rows[i].h) return i;
-  }
-  return -1;
-}
-
-Hit HitTest(POINT pt) {
-  Hit h{};
-  if (g.lay.needSb && PtInRect(&g.lay.scroll, pt)) {
-    int th = ScrollThumbH();
-    int top = ScrollThumbTop();
-    h.kind = (th > 0 && pt.y >= top && pt.y < top + th) ? HitKind::ScrollThumb
-                                                       : HitKind::ScrollTrack;
-    return h;
-  }
-  if (PtInRect(&g.lay.addTheme, pt)) { h.kind = HitKind::NewTheme; return h; }
-  if (PtInRect(&g.lay.more, pt)) { h.kind = HitKind::MoreBtn; return h; }
-  if (g.rows.empty() && PtInRect(&g.lay.emptyBtn, pt)) { h.kind = HitKind::Empty; return h; }
-
-  int idx = RowIndexAt(pt);
-  if (idx < 0) return h;
-  h.row = idx;
-  h.id = g.rows[idx].id;
-  HDC dc = GetDC(g.hwnd);
-  HFONT old = static_cast<HFONT>(SelectObject(dc, g.font));
-  Geom gm = GeomOf(dc, idx);
-  SelectObject(dc, old);
-  ReleaseDC(g.hwnd, dc);
-  switch (g.rows[idx].type) {
-    case RowType::Card:
-      h.kind = PtInRect(&gm.add, pt) ? HitKind::CardAdd : HitKind::CardHead;
-      break;
-    case RowType::Project:
-      h.kind = PtInRect(&gm.folder, pt) ? HitKind::ProjectFolder : HitKind::Project;
-      break;
-    case RowType::Task:
-      if (PtInRect(&gm.check, pt)) h.kind = HitKind::TaskCheck;
-      else if (gm.hasPlay && PtInRect(&gm.play, pt)) h.kind = HitKind::TaskPlay;
-      else h.kind = HitKind::TaskTitle;
-      break;
-    case RowType::Note:
-      h.kind = (PtInRect(&gm.folder, pt) || PtInRect(&gm.path, pt)) ? HitKind::NotePath
-                                                                    : HitKind::TaskNote;
-      break;
-    case RowType::DoneHead:
-      h.kind = HitKind::DoneHead;
-      break;
-  }
-  return h;
-}
-
 
 void PlaceRename() {
   if (!g.renameEd || !g.hwnd) return;
   int idx = -1;
   for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
-    if (g.rows[i].type != RowType::Note && g.rows[i].id == g.renameId) {
+    if (g.rows[i].type == RowType::Node && g.rows[i].id == g.renameId) {
       idx = i;
       break;
     }
@@ -1606,31 +1534,101 @@ void PlaceRename() {
     ShowWindow(g.renameEd, SW_HIDE);
     return;
   }
-  int h = S(21);
-  int y = gm.title.top + (gm.title.bottom - gm.title.top - h) / 2;
   int x = gm.title.left;
+  int y = gm.title.top + S(6);
   int w = Max(S(40), gm.title.right - gm.title.left);
-  MoveWindow(g.renameEd, x, y, w, h, TRUE);
+  int h = Max(S(16), gm.title.bottom - gm.title.top - S(12));
   ShowWindow(g.renameEd, SW_SHOW);
+  MoveWindow(g.renameEd, x, y, w, h, TRUE);
+}
+
+int RowIndexAt(POINT pt) {
+  if (pt.y < g.lay.treeTop || pt.y >= g.lay.treeBot) return -1;
+  int y = pt.y - g.lay.treeTop + g.scrollY;
+  if (y < 0) return -1;
+  int idx = y / RowH();
+  if (idx < 0 || idx >= static_cast<int>(g.rows.size())) return -1;
+  return idx;
+}
+
+Hit HitTest(POINT pt) {
+  Hit h{};
+  if (g.lay.needSb && PtInRect(&g.lay.scroll, pt)) {
+    int th = ScrollThumbH();
+    int top = ScrollThumbTop();
+    h.kind = (th > 0 && pt.y >= top && pt.y < top + th) ? HitKind::ScrollThumb
+                                                       : HitKind::ScrollTrack;
+    return h;
+  }
+  if (g.lay.folderBtn.bottom > g.lay.folderBtn.top && PtInRect(&g.lay.folderBtn, pt) &&
+      g.sel && Find(g.sel)) {
+    h.kind = HitKind::FolderBtn;
+    return h;
+  }
+  if (g.lay.toolBtn.bottom > g.lay.toolBtn.top && PtInRect(&g.lay.toolBtn, pt) &&
+      g.sel && Find(g.sel)) {
+    h.kind = HitKind::ToolBtn;
+    return h;
+  }
+  if (g.lay.addTheme.bottom > g.lay.addTheme.top && PtInRect(&g.lay.addTheme, pt)) {
+    h.kind = HitKind::NewTheme;
+    return h;
+  }
+  if (PtInRect(&g.lay.more, pt)) { h.kind = HitKind::MoreBtn; return h; }
+  if (PtInRect(&g.lay.filter, pt)) { h.kind = HitKind::FilterBtn; return h; }
+  if (g.nodes.empty() && PtInRect(&g.lay.emptyBtn, pt)) { h.kind = HitKind::Empty; return h; }
+  int idx = RowIndexAt(pt);
+  if (idx < 0) return h;
+  h.row = idx;
+  h.id = g.rows[idx].id;
+  HDC dc = GetDC(g.hwnd);
+  HFONT old = static_cast<HFONT>(SelectObject(dc, g.font));
+  Geom gm = GeomOf(dc, idx);
+  SelectObject(dc, old);
+  ReleaseDC(g.hwnd, dc);
+  if (g.rows[idx].type == RowType::DoneHead) {
+    h.kind = HitKind::Head;
+    return h;
+  }
+  if (gm.hasAdd && PtInRect(&gm.add, pt)) { h.kind = HitKind::Add; return h; }
+  if (gm.ren.right > gm.ren.left && PtInRect(&gm.ren, pt)) { h.kind = HitKind::Rename; return h; }
+  if (gm.hasFolder && PtInRect(&gm.folder, pt)) { h.kind = HitKind::Folder; return h; }
+  if (gm.hasArrow && PtInRect(&gm.arrow, pt)) { h.kind = HitKind::Arrow; return h; }
+  if (PtInRect(&gm.status, pt)) { h.kind = HitKind::Status; return h; }
+  if (PtInRect(&gm.title, pt)) { h.kind = HitKind::Title; return h; }
+  h.kind = HitKind::Row;
+  return h;
 }
 
 void LoadDetail() {
   g.suppress = true;
-  Node* n = Find(g.expanded);
-  std::wstring body = n ? ToCrlf(n->body) : std::wstring();
-  SetWindowTextW(g.bodyEd, body.c_str());
+  Node* n = Find(g.sel);
+  if (!n) {
+    SetWindowTextW(g.titleEd, L"");
+    SetWindowTextW(g.folderEd, L"");
+    SetWindowTextW(g.bodyEd, L"");
+  } else {
+    SetWindowTextW(g.titleEd, n->title.c_str());
+    SetWindowTextW(g.folderEd, n->folder.c_str());
+    std::wstring body = ToCrlf(n->body);
+    SetWindowTextW(g.bodyEd, body.c_str());
+  }
   g.suppress = false;
   PlaceChildren();
 }
 
 void CommitDetail() {
-  if (g.suppress || g.committing || !g.expanded) return;
-  Node* n = Find(g.expanded);
-  if (!n || !g.bodyEd) return;
+  if (g.suppress || g.committing || !g.sel) return;
+  Node* n = Find(g.sel);
+  if (!n || !g.titleEd || !g.bodyEd || !g.folderEd) return;
+  std::wstring t = GetWinText(g.titleEd);
   std::wstring b = FromCrlf(GetWinText(g.bodyEd));
-  if (b == n->body) return;
+  std::wstring folder = GetWinText(g.folderEd);
+  if (t == n->title && b == n->body && folder == n->folder) return;
   g.committing = true;
+  n->title = std::move(t);
   n->body = std::move(b);
+  n->folder = std::move(folder);
   n->updated = NowMs();
   Save();
   Rebuild();
@@ -1642,14 +1640,21 @@ void CommitDetail() {
 void SelectNode(uint32_t id, bool clear) {
   if (g.inSelect) return;
   g.inSelect = true;
+  uint32_t old = g.sel;
+  uint64_t oldUp = 0;
+  if (Node* n = Find(old)) oldUp = n->updated;
   CommitDetail();
+  bool just = false;
+  if (Node* n = Find(old)) just = n->updated != oldUp;
+  if (g.renameEd) FinishRename(true);
   g.sel = id;
-  if (clear) {
+  if (clear && !(just && id == old)) {
     if (Node* n = Find(id); n && n->updated > n->viewed) {
       n->viewed = NowMs();
       Save();
     }
   }
+  LoadDetail();
   Rebuild();
   EnsureVisible(id);
   Relayout();
@@ -1699,7 +1704,7 @@ void BeginRename(uint32_t id) {
   g.renameId = id;
   int idx = -1;
   for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
-    if (g.rows[i].type != RowType::Note && g.rows[i].id == id) idx = i;
+    if (g.rows[i].type == RowType::Node && g.rows[i].id == id) idx = i;
   }
   int savedHot = g.hotRow;
   g.hotRow = -1;
@@ -1774,7 +1779,7 @@ void UpdateDrop(POINT pt) {
   if (!src) return;
   std::vector<int> sibs;
   for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
-    if (g.rows[i].type != RowType::Task) continue;
+    if (g.rows[i].type != RowType::Node) continue;
     Node* n = Find(g.rows[i].id);
     if (!n || n->parent != src->parent) continue;
     if ((n->status == Status::Done) != (src->status == Status::Done)) continue;
@@ -2075,6 +2080,9 @@ uint32_t AddNode(uint32_t parent, Kind kind) {
   else if (kind == Kind::Work) n.title = Tr(StrNewWork);
   else n.title = Tr(StrNewTheme);
   ClearSearchIfNeeded(&n);
+  if (g.filter == Filter::Paused || g.filter == Filter::Done || g.filter == Filter::Changed) {
+    g.filter = Filter::All;
+  }
   g.nodes.push_back(n);
   g.sel = n.id;
   Save();
@@ -2085,6 +2093,29 @@ uint32_t AddNode(uint32_t parent, Kind kind) {
   return n.id;
 }
 
+void ShowFilterMenu() {
+  HMENU m = CreatePopupMenu();
+  const Filter opts[] = {Filter::All, Filter::Open, Filter::Doing,
+                         Filter::Paused, Filter::Done, Filter::Changed};
+  const StrId ids[] = {StrAll, StrOpen, StrDoing, StrPaused, StrDone, StrChanged};
+  for (int i = 0; i < 6; ++i) {
+    UINT f = MF_STRING;
+    if (g.filter == opts[i]) f |= MF_CHECKED;
+    AppendMenuW(m, f, static_cast<UINT_PTR>(i + 1), Tr(ids[i]));
+  }
+  POINT p{g.lay.filter.left, g.lay.filter.bottom};
+  ClientToScreen(g.hwnd, &p);
+  int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                           p.x, p.y, 0, g.hwnd, nullptr);
+  DestroyMenu(m);
+  if (cmd >= 1 && cmd <= 6) {
+    g.filter = opts[cmd - 1];
+    g.scrollY = 0;
+    Rebuild();
+    Relayout();
+    InvalidateAll();
+  }
+}
 
 void ShowMoreMenu() {
   HMENU m = CreatePopupMenu();
@@ -2131,31 +2162,78 @@ void ShowMoreMenu() {
   if (cmd >= 21 && cmd < 21 + kFontCount) SetFontPick(cmd - 21);
 }
 
+void ShowContextMenu(uint32_t id, POINT screen) {
+  Node* n = Find(id);
+  if (!n) return;
+  HMENU m = CreatePopupMenu();
+  AppendMenuW(m, MF_STRING, 1, Tr(StrRename));
+  if (n->kind != Kind::Work) AppendMenuW(m, MF_STRING, 2, Tr(StrAdd));
+  AppendMenuW(m, MF_STRING, 3, Tr(StrDelete));
+  AppendMenuW(m, MF_STRING, 4, Tr(StrCopy));
+  if (!n->folder.empty()) {
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    HMENU sub = CreatePopupMenu();
+    AppendMenuW(sub, MF_STRING | (n->tool.empty() ? MF_CHECKED : 0), 20, Tr(StrExplorer));
+    for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+      const Tool& tl = g.tools[static_cast<size_t>(i)];
+      UINT f = MF_STRING;
+      if (n->tool == tl.name) f |= MF_CHECKED;
+      AppendMenuW(sub, f, static_cast<UINT_PTR>(21 + i), tl.name.c_str());
+    }
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), Tr(StrOpenWith));
+  }
+  int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, g.hwnd, nullptr);
+  DestroyMenu(m);
+  if (cmd == 1) BeginRename(id);
+  else if (cmd == 2) {
+    Kind k = (n->kind == Kind::Theme) ? Kind::Project : Kind::Work;
+    AddNode(id, k);
+  } else if (cmd == 3) DeleteId(id);
+  else if (cmd == 4) CopyTitle(id);
+  else if (cmd >= 20 && cmd <= 20 + static_cast<int>(g.tools.size())) {
+    Node* t = Find(id);
+    if (!t) return;
+    t->tool = (cmd == 20) ? std::wstring() : g.tools[static_cast<size_t>(cmd - 21)].name;
+    t->updated = NowMs();
+    Save();
+    Rebuild();
+    Relayout();
+    InvalidateAll();
+    OpenNodeFolder(t);
+  }
+}
 
 void MoveCursor(int dir) {
   if (g.rows.empty()) return;
   int i = g.cursor;
   if (i < 0) i = (dir > 0) ? -1 : static_cast<int>(g.rows.size());
   i += dir;
-  while (i >= 0 && i < static_cast<int>(g.rows.size()) && g.rows[i].type == RowType::Note) i += dir;
   if (i < 0) i = 0;
   if (i >= static_cast<int>(g.rows.size())) i = static_cast<int>(g.rows.size()) - 1;
   g.cursor = i;
-  if (g.rows[i].type != RowType::Note) SelectNode(g.rows[i].id, true);
+  if (g.rows[i].type == RowType::Node) SelectNode(g.rows[i].id, true);
+  else {
+    EnsureVisible(0);
+    int rowH = RowH();
+    int y = i * rowH;
+    int view = Max(1, g.lay.treeBot - g.lay.treeTop);
+    if (y < g.scrollY) g.scrollY = y;
+    else if (y + rowH > g.scrollY + view) g.scrollY = y + rowH - view;
+    ClampScroll();
+      InvalidateAll();
+  }
 }
-
-
 
 void OnLeft() {
   if (g.cursor < 0 || g.cursor >= static_cast<int>(g.rows.size())) return;
   const Row& r = g.rows[g.cursor];
-  Node* n = Find(r.id);
-  if (!n) return;
-  if (r.type == RowType::Task) {
-    if (n->parent) SelectNode(n->parent, true);
+  if (r.type == RowType::DoneHead) {
+    if (DoneIsOpen(r.id)) ToggleDone(r.id);
     return;
   }
-  if (!n->collapsed) {
+  Node* n = Find(r.id);
+  if (!n) return;
+  if (HasChild(n->id) && !n->collapsed) {
     ToggleCollapse(n->id);
     return;
   }
@@ -2165,13 +2243,20 @@ void OnLeft() {
 void OnRight() {
   if (g.cursor < 0 || g.cursor >= static_cast<int>(g.rows.size())) return;
   const Row& r = g.rows[g.cursor];
+  if (r.type == RowType::DoneHead) {
+    if (!DoneIsOpen(r.id)) ToggleDone(r.id);
+    return;
+  }
   Node* n = Find(r.id);
   if (!n) return;
-  if (n->collapsed && (r.type == RowType::Card || r.type == RowType::Project)) {
+  if (HasChild(n->id) && n->collapsed) {
     ToggleCollapse(n->id);
     return;
   }
-  MoveCursor(1);
+  if (g.cursor + 1 < static_cast<int>(g.rows.size()) &&
+      g.rows[g.cursor + 1].depth > r.depth) {
+    MoveCursor(1);
+  }
 }
 
 void ToggleTopmost() {
@@ -2205,26 +2290,19 @@ void UpdateTip(POINT pt) {
   if (!g.tip || !g.hwnd) return;
   std::wstring text;
   if (!g.dragging) {
-    const Node* n = Find(g.hot.id);
     switch (g.hot.kind) {
       case HitKind::NewTheme: text = Tr(StrNew); break;
       case HitKind::MoreBtn: text = Tr(StrMore); break;
-      case HitKind::CardHead:
-        text = (n && n->collapsed) ? Tr(StrExpandAll) : Tr(StrCollapseAll);
+      case HitKind::FilterBtn: text = FilterLabel(); break;
+      case HitKind::Add: text = Tr(StrAdd); break;
+      case HitKind::Rename: text = Tr(StrRename); break;
+      case HitKind::Folder:
+      case HitKind::FolderBtn:
+      case HitKind::ToolBtn: {
+        const Node* fn = Find(g.hot.id ? g.hot.id : g.sel);
+        text = (fn && fn->folder.empty()) ? std::wstring(Tr(StrChooseFolder)) : OpenWithLabel(fn);
         break;
-      case HitKind::CardAdd: text = Tr(StrNewProject); break;
-      case HitKind::Project:
-        text = (n && n->collapsed) ? Tr(StrExpandAll) : Tr(StrCollapseAll);
-        break;
-      case HitKind::ProjectFolder:
-        text = (n && n->folder.empty()) ? Tr(StrSetFolder) : Tr(StrOpenFolder);
-        break;
-      case HitKind::TaskCheck: text = Tr(StrToggleDone); break;
-      case HitKind::TaskTitle: text = Tr(StrOpenHint); break;
-      case HitKind::TaskPlay: text = OpenWithLabel(n); break;
-      case HitKind::NotePath:
-        text = (n && n->folder.empty()) ? Tr(StrNoFolder) : Tr(StrOpenFolder);
-        break;
+      }
       default: break;
     }
   }
@@ -2311,7 +2389,9 @@ void DrawFolder(HDC dc, RECT rc, HPEN pen) {
 }
 
 void DrawRun(HDC dc, RECT rc, HPEN pen) {
-  const int tri[] = {5, 4, 13, 8, 5, 12, 5, 4};
+  const int box[] = {3, 4, 13, 4, 13, 13, 3, 13, 3, 4};
+  const int tri[] = {6, 6, 6, 11, 10, 8, 6, 6};
+  Poly(dc, pen, rc, box, 5);
   Poly(dc, pen, rc, tri, 4);
 }
 
@@ -2370,125 +2450,79 @@ void TextInF(HDC dc, RECT rc, const wchar_t* s, COLORREF c, UINT fmt, HFONT f) {
 
 void PaintRow(HDC dc, int idx) {
   Geom gm = GeomOf(dc, idx);
-  if (gm.row.bottom <= g.lay.treeTop || gm.row.top >= g.lay.treeBot) return;
+  if (gm.row.bottom < g.lay.treeTop || gm.row.top > g.lay.treeBot) return;
   const Row& r = g.rows[idx];
+  bool hot = idx == g.hotRow;
+  bool selected = (r.type == RowType::Node && r.id == g.sel) ||
+                  (r.type == RowType::DoneHead && idx == g.cursor);
+  const int rad = SkinRadius() - S(2);
+  if (r.type == RowType::Node && r.depth > 0 && !selected) {
+    HPEN oldGuide = static_cast<HPEN>(SelectObject(dc, g.penLine));
+    for (int dpt = 0; dpt < r.depth; ++dpt) {
+      int gx = S(10) + dpt * S(18) + S(8);
+      MoveToEx(dc, gx, gm.row.top, nullptr);
+      LineTo(dc, gx, gm.row.bottom - 1);
+    }
+    SelectObject(dc, oldGuide);
+  }
+  RECT band = gm.row;
+  band.left += S(6);
+  band.right -= S(6);
+  band.top += S(1);
+  band.bottom -= S(1);
+  if (selected) {
+    RoundFill(dc, band, g.brSel, g.penNull, rad);
+    RECT bar{gm.row.left + S(6), gm.row.top + S(9), gm.row.left + S(9), gm.row.bottom - S(9)};
+    if (bar.bottom > bar.top) RoundFill(dc, bar, g.brAccent, g.penNull, S(3));
+  } else if (hot) {
+    RoundFill(dc, band, g.brHover, g.penNull, rad);
+  }
+
+  if (r.type == RowType::DoneHead) {
+    DrawChevron(dc, gm.arrow, DoneIsOpen(r.id));
+    wchar_t buf[64];
+    swprintf_s(buf, Tr(StrDoneSection), r.doneCount);
+    TextInF(dc, gm.title, buf, kMuted, DT_LEFT | DT_END_ELLIPSIS, g.fontSmall);
+    return;
+  }
   Node* n = Find(r.id);
   if (!n) return;
-  bool hot = idx == g.hotRow;
-  const int rad = SkinRadius();
-  int rowMid = (gm.row.top + gm.row.bottom) / 2;
-  int left = gm.row.left + S(16);
-  int right = gm.row.right - S(16);
-  int rowH = gm.row.bottom - gm.row.top;
-  auto band = [&](HBRUSH br) {
-    RoundFill(dc, R(left, gm.row.top + S(1), right - left, rowH - S(2)), br, g.penNull,
-              Max(S(4), rad - S(4)));
-  };
-
-  switch (r.type) {
-    case RowType::Card: {
-      if (hot) band(g.brHover);
-      RECT dot{gm.row.left + S(14), rowMid - S(4), gm.row.left + S(22), rowMid + S(4)};
-      Dot(dc, dot, g.brAccent);
-      TextIn(dc, gm.title, n->title.empty() ? Tr(StrUntitled) : n->title.c_str(), kText,
-             DT_LEFT | DT_END_ELLIPSIS);
-      if (gm.countN > 0) {
-        wchar_t buf[24];
-        swprintf_s(buf, L"%d 件", gm.countN);
-        TextInF(dc, gm.count, buf, kMuted, DT_RIGHT, g.fontSmall);
-      }
-      if (hot) RoundFill(dc, gm.add, g.brHover, g.penNull, Max(S(4), rad - S(4)));
-      DrawPlus(dc, IconBox(gm.add), hot ? g.penText : g.penMuted);
-      break;
-    }
-    case RowType::Project: {
-      if (hot) band(g.brHover);
-      DrawChevron(dc, gm.caret, !n->collapsed);
-      TextIn(dc, gm.title, n->title.empty() ? Tr(StrUntitled) : n->title.c_str(), kText,
-             DT_LEFT | DT_END_ELLIPSIS);
-      if (gm.countN > 0) {
-        wchar_t buf[24];
-        swprintf_s(buf, L"%d 件", gm.countN);
-        TextInF(dc, gm.count, buf, kMuted, DT_RIGHT, g.fontSmall);
-      }
-      bool folderHot = hot && g.hot.kind == HitKind::ProjectFolder;
-      if (folderHot) RoundFill(dc, gm.folder, g.brHover, g.penNull, Max(S(4), rad - S(4)));
-      HPEN fpen = folderHot ? g.penText : (n->folder.empty() ? g.penMuted : g.penMuted);
-      DrawFolder(dc, IconBox(gm.folder), fpen);
-      break;
-    }
-    case RowType::Task: {
-      bool done = n->status == Status::Done;
-      if (hot) band(g.brHover);
-      RECT box = gm.check;
-      if (done) {
-        RoundFill(dc, box, g.brAccent, g.penNull, S(4));
-        HPEN old = static_cast<HPEN>(SelectObject(dc, g.penWhite));
-        MoveToEx(dc, box.left + S(4), (box.top + box.bottom) / 2, nullptr);
-        LineTo(dc, box.left + S(6), box.bottom - S(4));
-        LineTo(dc, box.right - S(4), box.top + S(4));
-        SelectObject(dc, old);
-      } else {
-        RoundFill(dc, box, g.brWhite, hot ? g.penOn : g.penLine, S(4));
-      }
-      const wchar_t* title = n->title.empty() ? Tr(StrUntitled) : n->title.c_str();
-      TextIn(dc, gm.title, title, done ? kMuted : kText, DT_LEFT | DT_END_ELLIPSIS);
-      if (done) {
-        int w = TextW(dc, title);
-        int y = rowMid;
-        HPEN old = static_cast<HPEN>(SelectObject(dc, g.penMuted));
-        MoveToEx(dc, gm.title.left, y, nullptr);
-        int xe = gm.title.left + w;
-        if (xe > gm.title.right) xe = gm.title.right;
-        LineTo(dc, xe, y);
-        SelectObject(dc, old);
-      }
-      if (gm.hasBadge) {
-        const Tool* tool = FindTool(n->tool);
-        COLORREF c = ToolColor(tool);
-        RoundFill(dc, gm.badge, g.brField, g.penNull, S(4));
-        RECT sw{gm.badge.left + S(4), gm.badge.top + S(4), gm.badge.left + S(12),
-                gm.badge.top + S(12)};
-        HBRUSH br = CreateSolidBrush(c);
-        Dot(dc, sw, br);
-        DeleteObject(br);
-        RECT bt = gm.badge;
-        bt.left += S(15);
-        bt.right -= S(2);
-        TextInF(dc, bt, ToolBadge(tool).c_str(), kMuted, DT_LEFT, g.fontSmall);
-      }
-      if (gm.hasPlay) {
-        bool on = hot && g.hot.kind == HitKind::TaskPlay;
-        if (on) RoundFill(dc, gm.play, g.brSel, g.penNull, Max(S(4), rad - S(4)));
-        DrawRun(dc, IconBox(gm.play), on ? g.penOn : g.penMuted);
-      }
-      break;
-    }
-    case RowType::Note: {
-      Node* task = n;
-      if (!task->folder.empty()) {
-        TextInF(dc, gm.path, task->folder.c_str(), kMuted, DT_LEFT | DT_END_ELLIPSIS | DT_PATH_ELLIPSIS,
-                g.fontMono);
-      } else {
-        TextInF(dc, gm.path, Tr(StrNoFolder), kMuted, DT_LEFT, g.fontSmall);
-      }
-      DrawFolder(dc, IconBox(gm.folder), g.penMuted);
-      RoundFill(dc, gm.editor, g.brField, g.penLine, Max(S(4), rad - S(6)));
-      if (task->body.empty()) {
-        RECT hint = gm.editor;
-        hint.left += S(8);
-        TextInF(dc, hint, Tr(StrNoteHint), kMuted, DT_LEFT, g.fontSmall);
-      }
-      break;
-    }
-    case RowType::DoneHead: {
-      if (hot) band(g.brHover);
-      wchar_t buf[48];
-      swprintf_s(buf, Tr(StrDoneSection), gm.countN);
-      TextInF(dc, gm.title, buf, kMuted, DT_LEFT, g.fontSmall);
-      break;
-    }
+  if (gm.hasArrow) DrawChevron(dc, gm.arrow, !n->collapsed);
+  int rowTop = gm.row.top;
+  int rowBottom = gm.row.bottom;
+  int d = S(7);
+  int dy = rowTop + (rowBottom - rowTop - d) / 2;
+  RECT dr{gm.status.left, dy, gm.status.left + d, dy + d};
+  Dot(dc, dr, StatusBrush(n->status));
+  RECT st = gm.status;
+  st.left += d + S(7);
+  TextInF(dc, st, StatusText(n->status), kMuted, DT_LEFT | DT_END_ELLIPSIS, g.fontSmall);
+  const wchar_t* title = n->title.empty() ? Tr(StrUntitled) : n->title.c_str();
+  bool dimmed = n->title.empty() || n->status == Status::Done;
+  TextIn(dc, gm.title, title, dimmed ? kMuted : kText, DT_LEFT | DT_END_ELLIPSIS);
+  if (gm.countN > 0) {
+    wchar_t cbuf[16];
+    swprintf_s(cbuf, L"%d", gm.countN);
+    TextInF(dc, gm.count, cbuf, kMuted, DT_LEFT, g.fontSmall);
   }
+  auto ibtn = [&](RECT rc, HitKind kind, int which) {
+    if (rc.right <= rc.left) return;
+    bool on = hot && g.hot.kind == kind;
+    if (on) RoundFill(dc, rc, g.brHover, g.penNull, rad);
+    HPEN pen = on ? g.penText : g.penMuted;
+    RECT box = IconBox(rc);
+    if (which == 0) DrawPlus(dc, box, pen);
+    else DrawPencil(dc, box, pen);
+  };
+  if (gm.hasFolder) {
+    bool on = hot && g.hot.kind == HitKind::Folder;
+    if (on) RoundFill(dc, gm.folder, g.brHover, g.penNull, rad);
+    bool bound = FindTool(n->tool) != nullptr;
+    DrawFolder(dc, IconBox(gm.folder), (on || bound) ? g.penOn : g.penMuted);
+  }
+  if (gm.hasAdd) ibtn(gm.add, HitKind::Add, 0);
+  if (gm.ren.right > gm.ren.left) ibtn(gm.ren, HitKind::Rename, 1);
+  if (gm.changed) Dot(dc, gm.dot, g.brChange);
 }
 
 void PaintAll(HDC dc, const RECT& client) {
@@ -2496,14 +2530,14 @@ void PaintAll(HDC dc, const RECT& client) {
   SetBkMode(dc, TRANSPARENT);
   const int rad = SkinRadius();
   const int btnRad = Max(S(6), rad - S(2));
-
   int brandMid = (g.lay.addTheme.top + g.lay.addTheme.bottom) / 2;
   RECT mark{S(15), brandMid - S(5), S(25), brandMid + S(5)};
   Dot(dc, mark, g.brAccent);
   RECT appRc = R(S(31), g.lay.addTheme.top, Max(S(40), g.lay.more.left - S(37)), CtrlH());
   TextInF(dc, appRc, Tr(StrApp), kText, DT_LEFT, g.fontTitle);
 
-  RoundFill(dc, g.lay.addTheme, g.brAccent, g.penNull, btnRad);
+  bool newHot = g.hot.kind == HitKind::NewTheme;
+  RoundFill(dc, g.lay.addTheme, newHot ? g.brAccent : g.brAccent, g.penNull, btnRad);
   RECT np{g.lay.addTheme.left + S(12), brandMid - S(7), g.lay.addTheme.left + S(26),
           brandMid + S(7)};
   DrawPlus(dc, np, g.penWhite);
@@ -2511,7 +2545,9 @@ void PaintAll(HDC dc, const RECT& client) {
   nt.left += S(30);
   TextInF(dc, nt, Tr(StrNew), kOnAccent, DT_LEFT, g.fontSmall);
 
-  if (g.hot.kind == HitKind::MoreBtn) RoundFill(dc, g.lay.more, g.brHover, g.penNull, btnRad);
+  if (g.hot.kind == HitKind::MoreBtn) {
+    RoundFill(dc, g.lay.more, g.brHover, g.penNull, btnRad);
+  }
   int mx = (g.lay.more.left + g.lay.more.right) / 2;
   int my = (g.lay.more.top + g.lay.more.bottom) / 2;
   HPEN morePen = g.hot.kind == HitKind::MoreBtn ? g.penText : g.penMuted;
@@ -2522,6 +2558,19 @@ void PaintAll(HDC dc, const RECT& client) {
   }
   SelectObject(dc, oldMore);
 
+  if (g.hot.kind == HitKind::FilterBtn) RoundFill(dc, g.lay.filter, g.brHover, g.penNull, btnRad);
+  RECT fr = g.lay.filter;
+  int fh = fr.bottom - fr.top;
+  RECT funnel{fr.left + S(10), fr.top + (fh - S(16)) / 2, fr.left + S(26),
+              fr.top + (fh - S(16)) / 2 + S(16)};
+  DrawFunnel(dc, funnel, g.penMuted);
+  RECT ftxt = fr;
+  ftxt.left += S(32);
+  ftxt.right -= S(26);
+  TextInF(dc, ftxt, FilterLabel().c_str(), kText, DT_LEFT | DT_NOCLIP, g.fontSmall);
+  RECT fch{fr.right - S(22), fr.top + (fh - S(16)) / 2, fr.right - S(6),
+           fr.top + (fh - S(16)) / 2 + S(16)};
+  DrawChevron(dc, fch, true);
   RoundFill(dc, g.lay.search, g.brWhite, g.penLine, rad);
   RECT mag{g.lay.search.left + S(10),
            g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2,
@@ -2529,32 +2578,39 @@ void PaintAll(HDC dc, const RECT& client) {
            g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2 + S(16)};
   DrawSearch(dc, mag, g.penMuted);
 
-  RECT line{0, g.lay.treeTop - S(8), client.right, g.lay.treeTop - S(7)};
+  RECT line{0, g.lay.treeTop - 1, client.right, g.lay.treeTop};
   FillRect(dc, &line, g.brLine);
+  RECT line2{0, g.lay.detailTop, client.right, g.lay.detailTop + 1};
+  FillRect(dc, &line2, g.brLine);
 
   IntersectClipRect(dc, 0, g.lay.treeTop, g.lay.treeRight, g.lay.treeBot);
-  if (g.rows.empty()) {
-    TextIn(dc, g.lay.hint, g.query.empty() ? Tr(StrEmpty) : Tr(StrNoMatch), kMuted, DT_CENTER);
+  if (g.nodes.empty()) {
+    RECT hint = g.lay.emptyBtn;
+    hint.top -= S(30);
+    hint.bottom = g.lay.emptyBtn.top;
+    hint.left = S(12);
+    hint.right = client.right - S(12);
+    TextIn(dc, hint, Tr(StrEmpty), kMuted, DT_CENTER);
     RoundFill(dc, g.lay.emptyBtn, g.brAccent, g.penNull, rad);
     RECT plus{g.lay.emptyBtn.left + S(14),
-              (g.lay.emptyBtn.top + g.lay.emptyBtn.bottom) / 2 - S(8),
+              g.lay.emptyBtn.top + (g.lay.emptyBtn.bottom - g.lay.emptyBtn.top - S(16)) / 2,
               g.lay.emptyBtn.left + S(30),
-              (g.lay.emptyBtn.top + g.lay.emptyBtn.bottom) / 2 + S(8)};
+              g.lay.emptyBtn.top + (g.lay.emptyBtn.bottom - g.lay.emptyBtn.top - S(16)) / 2 + S(16)};
     DrawPlus(dc, plus, g.penWhite);
     RECT et = g.lay.emptyBtn;
     et.left += S(22);
-    TextIn(dc, et, Tr(StrNew), kOnAccent, DT_CENTER);
+    TextIn(dc, et, Tr(StrAddTheme), kOnAccent, DT_CENTER);
+  } else if (g.rows.empty()) {
+    RECT hint{S(12), g.lay.treeTop, client.right - S(12), g.lay.treeBot};
+    TextIn(dc, hint, Tr(StrNoMatch), kMuted, DT_CENTER);
   } else {
-    for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) {
-      if (!g.rows[i].first) continue;
-      int last = i;
-      while (last + 1 < static_cast<int>(g.rows.size()) && !g.rows[last].last) ++last;
-      int top = g.lay.treeTop + g.rows[i].top - g.scrollY + S(2);
-      int bot = g.lay.treeTop + g.rows[last].top + g.rows[last].h - g.scrollY - S(2);
-      RECT card = R(S(6), top, Max(S(40), g.lay.treeRight - S(12)), Max(S(10), bot - top));
-      RoundFill(dc, card, g.brWhite, g.penLine, rad + S(2));
-    }
     for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) PaintRow(dc, i);
+    if (g.dragging && g.dragMoved && g.dragMarkY >= g.lay.treeTop && g.dragMarkY <= g.lay.treeBot) {
+      HPEN old = static_cast<HPEN>(SelectObject(dc, g.penAccent));
+      MoveToEx(dc, S(10), g.dragMarkY, nullptr);
+      LineTo(dc, g.lay.treeRight - S(10), g.dragMarkY);
+      SelectObject(dc, old);
+    }
   }
   SelectClipRgn(dc, nullptr);
 
@@ -2565,6 +2621,33 @@ void PaintAll(HDC dc, const RECT& client) {
       RECT tb{g.lay.scroll.left + S(3), top, g.lay.scroll.left + S(9), top + th};
       RoundFill(dc, tb, g.brScroll, g.penNull, S(3));
     }
+  }
+
+  const int cardRad = rad + S(2);
+  RoundFill(dc, g.lay.detailCard, g.brWhite, g.penLine, cardRad);
+  TextInF(dc, g.lay.titleLbl, Tr(StrTitle), kMuted, DT_LEFT, g.fontSmall);
+  TextInF(dc, g.lay.folderLbl, Tr(StrFolder), kMuted, DT_LEFT, g.fontSmall);
+  TextInF(dc, g.lay.bodyLbl, Tr(StrBody), kMuted, DT_LEFT, g.fontSmall);
+
+  HWND focus = GetFocus();
+  bool tFocus = focus && focus == g.titleEd;
+  bool fFocus = focus && focus == g.folderEd;
+  bool bFocus = focus && focus == g.bodyEd;
+  RoundFill(dc, g.lay.titleEd, g.brField, tFocus ? g.penAccent : g.penLine, rad);
+  RoundFill(dc, g.lay.folderEd, g.brField, fFocus ? g.penAccent : g.penLine, rad);
+  RoundFill(dc, g.lay.bodyEd, g.brField, bFocus ? g.penAccent : g.penLine, rad);
+
+  if (!Find(g.sel)) {
+    RECT hint = g.lay.titleEd;
+    hint.left += S(9);
+    TextIn(dc, hint, Tr(StrSelect), kMuted, DT_LEFT);
+  } else {
+    bool folderHot = g.hot.kind == HitKind::FolderBtn;
+    if (folderHot) RoundFill(dc, g.lay.folderBtn, g.brHover, g.penNull, btnRad);
+    DrawFolder(dc, IconBox(g.lay.folderBtn), g.penOn);
+    bool toolHot = g.hot.kind == HitKind::ToolBtn;
+    if (toolHot) RoundFill(dc, g.lay.toolBtn, g.brHover, g.penNull, btnRad);
+    DrawRun(dc, IconBox(g.lay.toolBtn), toolHot ? g.penText : g.penMuted);
   }
 }
 
@@ -3170,163 +3253,70 @@ void ScanToolsFlow() {
   SaveAndRefresh();
 }
 
-
-void ManageToolsFlow() {
-  HMENU m = CreatePopupMenu();
-  for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
-    HMENU sub = CreatePopupMenu();
-    AppendMenuW(sub, MF_STRING, static_cast<UINT_PTR>(1000 + i * 10 + 1), Tr(StrEditTool));
-    AppendMenuW(sub, MF_STRING, static_cast<UINT_PTR>(1000 + i * 10 + 2), Tr(StrDeleteTool));
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(sub),
-                g.tools[static_cast<size_t>(i)].name.c_str());
-  }
-  if (!g.tools.empty()) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(m, MF_STRING, 1, Tr(StrAddTool));
-  AppendMenuW(m, MF_STRING, 2, Tr(StrScanTools));
-  POINT p{};
-  GetCursorPos(&p);
-  int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, g.hwnd, nullptr);
-  DestroyMenu(m);
-  if (cmd == 1) {
-    AddToolFlow();
-    return;
-  }
-  if (cmd == 2) {
-    ScanToolsFlow();
-    return;
-  }
-  if (cmd >= 1000) {
-    int idx = (cmd - 1000) / 10;
-    int op = (cmd - 1000) % 10;
-    if (op == 1) EditToolFlow(idx);
-    else if (op == 2) DeleteToolFlow(idx);
-  }
-}
-
-void ToggleTaskDone(uint32_t id) {
-  Node* n = Find(id);
-  if (!n) return;
-  if (g.expanded == id) {
-    CommitDetail();
-    g.expanded = 0;
-  }
-  n->status = (n->status == Status::Done) ? Status::Doing : Status::Done;
-  n->updated = NowMs();
-  Save();
-  Rebuild();
-  Relayout();
-  InvalidateAll();
-}
-
-void OpenTask(uint32_t id) {
-  Node* n = Find(id);
-  if (!n) return;
-  if (n->folder.empty()) {
-    g.expanded = id;
-    LoadDetail();
-    Rebuild();
-    Relayout();
-    InvalidateAll();
-    return;
-  }
-  const Tool* t = FindTool(n->tool);
-  if (t && !t->exe.empty() && GetFileAttributesW(t->exe.c_str()) != INVALID_FILE_ATTRIBUTES) {
-    std::wstring args = ExpandArgs(t->args, n->folder);
-    HINSTANCE res = ShellExecuteW(g.hwnd, L"open", t->exe.c_str(), args.c_str(),
-                                  n->folder.c_str(), SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(res) > 32) return;
-  }
-  OpenPath(n->folder);
-}
-
-void SetFolderFlow(uint32_t id) {
-  Node* n = Find(id);
-  if (!n) return;
-  std::wstring dir;
-  if (!PickFolderDlg(dir, g.hwnd)) return;
-  n->folder = dir;
-  n->updated = NowMs();
-  Save();
-  Rebuild();
-  Relayout();
-  InvalidateAll();
-}
-
-void ToggleExpand(uint32_t id) {
+void ShowToolMenu() {
   CommitDetail();
-  g.expanded = (g.expanded == id) ? 0 : id;
-  LoadDetail();
-  Rebuild();
-  Relayout();
-  InvalidateAll();
-}
-
-void OpenNodeRow(uint32_t id) {
-  Node* n = Find(id);
-  if (!n) return;
-  if (n->folder.empty()) {
-    SetFolderFlow(id);
-  } else {
-    OpenPath(n->folder);
-  }
-}
-
-void ShowNodeMenu(uint32_t id, POINT screen) {
-  Node* n = Find(id);
-  if (!n) return;
+  Node* sel = Find(g.sel);
+  if (!sel) return;
+  const std::wstring cur = sel->tool;
   HMENU m = CreatePopupMenu();
-  AppendMenuW(m, MF_STRING, 1, Tr(StrRename));
-  AppendMenuW(m, MF_STRING, 2, Tr(StrSetFolder));
-  AppendMenuW(m, MF_STRING, 3, Tr(StrToggleDone));
-  if (n->kind != Kind::Work) {
-    AppendMenuW(m, MF_STRING, 4, n->kind == Kind::Theme ? Tr(StrNewProject) : Tr(StrNewWork));
-  }
-  HMENU tools = CreatePopupMenu();
-  AppendMenuW(tools, MF_STRING | (n->tool.empty() ? MF_CHECKED : 0), 30, Tr(StrNoTool));
+  AppendMenuW(m, MF_STRING | (cur.empty() ? MF_CHECKED : 0), 1, Tr(StrExplorer));
   for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
     const Tool& tl = g.tools[static_cast<size_t>(i)];
     UINT f = MF_STRING;
-    if (n->tool == tl.name) f |= MF_CHECKED;
-    AppendMenuW(tools, f, static_cast<UINT_PTR>(31 + i), tl.name.c_str());
+    if (cur == tl.name) f |= MF_CHECKED;
+    AppendMenuW(m, f, static_cast<UINT_PTR>(100 + i), tl.name.c_str());
   }
-  AppendMenuW(tools, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(tools, MF_STRING, 60, Tr(StrManageTools));
-  AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(tools), Tr(StrOpenWith));
-  AppendMenuW(m, MF_STRING, 5, Tr(StrCopy));
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(m, MF_STRING, 6, Tr(StrDelete));
-  int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, g.hwnd, nullptr);
+  AppendMenuW(m, MF_STRING, 2, Tr(StrAddTool));
+  if (!g.tools.empty()) {
+    HMENU edit = CreatePopupMenu();
+    HMENU del = CreatePopupMenu();
+    for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+      const wchar_t* nm = g.tools[static_cast<size_t>(i)].name.c_str();
+      AppendMenuW(edit, MF_STRING, static_cast<UINT_PTR>(200 + i), nm);
+      AppendMenuW(del, MF_STRING, static_cast<UINT_PTR>(300 + i), nm);
+    }
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), Tr(StrEditTool));
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(del), Tr(StrDeleteTool));
+  }
+  AppendMenuW(m, MF_STRING, 3, Tr(StrScanTools));
+  POINT p{g.lay.toolBtn.left, g.lay.toolBtn.bottom};
+  ClientToScreen(g.hwnd, &p);
+  int cmd =
+      TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, g.hwnd, nullptr);
   DestroyMenu(m);
-  switch (cmd) {
-    case 1: BeginRename(id); return;
-    case 2: SetFolderFlow(id); return;
-    case 3: ToggleTaskDone(id); return;
-    case 4: AddNode(id, n->kind == Kind::Theme ? Kind::Project : Kind::Work); return;
-    case 5: CopyTitle(id); return;
-    case 6: DeleteId(id); return;
-    case 30:
-      if (Node* t = Find(id)) {
-        t->tool.clear();
-        t->updated = NowMs();
-        Save();
-        Rebuild();
-        Relayout();
-        InvalidateAll();
-      }
-      return;
-    case 60: ManageToolsFlow(); return;
-    default: break;
+  if (cmd == 1) {
+    if (Node* n = Find(g.sel); n && !n->tool.empty()) {
+      n->tool.clear();
+      n->updated = NowMs();
+      SaveAndRefresh();
+    }
+    return;
+  }
+  if (cmd == 2) {
+    AddToolFlow();
+    return;
+  }
+  if (cmd == 3) {
+    ScanToolsFlow();
+    return;
   }
   const int cnt = static_cast<int>(g.tools.size());
-  if (cmd >= 31 && cmd < 31 + cnt) {
-    if (Node* t = Find(id)) {
-      t->tool = g.tools[static_cast<size_t>(cmd - 31)].name;
+  if (cmd >= 100 && cmd < 100 + cnt) {
+    if (Node* t = Find(g.sel)) {
+      t->tool = g.tools[static_cast<size_t>(cmd - 100)].name;
       t->updated = NowMs();
-      Save();
-      Rebuild();
-      Relayout();
-      InvalidateAll();
+      SaveAndRefresh();
     }
+    return;
+  }
+  if (cmd >= 200 && cmd < 200 + cnt) {
+    EditToolFlow(cmd - 200);
+    return;
+  }
+  if (cmd >= 300 && cmd < 300 + cnt) {
+    DeleteToolFlow(cmd - 300);
+    return;
   }
 }
 
@@ -3339,45 +3329,53 @@ void OnClick(Hit h, POINT pt) {
       return;
     case HitKind::ScrollTrack: {
       int dir = (pt.y < ScrollThumbTop()) ? -1 : 1;
-      g.scrollY += dir * Max(RowH(RowType::Task), TreeViewH() * 4 / 5);
+      g.scrollY += dir * Max(RowH(), TreeViewH() * 4 / 5);
       ClampScroll();
       InvalidateAll();
       return;
     }
     case HitKind::MoreBtn: ShowMoreMenu(); return;
-    case HitKind::NewTheme:
-    case HitKind::Empty: AddNode(0, Kind::Theme); return;
-    case HitKind::CardHead: ToggleCollapse(h.id); return;
-    case HitKind::CardAdd: AddNode(h.id, Kind::Project); return;
-    case HitKind::Project: ToggleCollapse(h.id); return;
-    case HitKind::ProjectFolder: {
-      Node* n = Find(h.id);
-      if (!n) return;
-      if (n->folder.empty()) {
-        SetFolderFlow(h.id);
-      } else {
-        OpenPath(n->folder);
-      }
+    case HitKind::FilterBtn: ShowFilterMenu(); return;
+    case HitKind::Empty:
+    case HitKind::NewTheme: AddNode(0, Kind::Theme); return;
+    case HitKind::Folder: {
+      if (Node* n = Find(h.id)) OpenNodeFolder(n);
       return;
     }
-    case HitKind::TaskCheck: ToggleTaskDone(h.id); return;
-    case HitKind::TaskPlay: OpenTask(h.id); return;
-    case HitKind::TaskTitle:
-      g.sel = h.id;
-      ToggleExpand(h.id);
-      return;
-    case HitKind::NotePath: {
-      Node* n = Find(h.id);
+    case HitKind::FolderBtn: {
+      CommitDetail();
+      Node* n = Find(g.sel);
       if (!n) return;
-      if (n->folder.empty()) {
-        SetFolderFlow(h.id);
-      } else {
-        OpenPath(n->folder);
-      }
+      if (n->folder.empty()) PickFolderInto();
+      else OpenNodeFolder(n);
       return;
     }
-    case HitKind::DoneHead: ToggleDone(h.id); return;
-    default: return;
+    case HitKind::ToolBtn: ShowToolMenu(); return;
+    case HitKind::Head: ToggleDone(h.id); return;
+    case HitKind::Arrow: ToggleCollapse(h.id); return;
+    case HitKind::Status:
+      if (g.sel != h.id) SelectNode(h.id, false);
+      else CommitDetail();
+      CycleStatus(h.id);
+      return;
+    case HitKind::Add: {
+      Node* n = Find(h.id);
+      if (!n || n->kind == Kind::Work) return;
+      AddNode(h.id, n->kind == Kind::Theme ? Kind::Project : Kind::Work);
+      return;
+    }
+    case HitKind::Rename: BeginRename(h.id); return;
+    case HitKind::Title:
+    case HitKind::Row:
+      SelectNode(h.id, true);
+      g.dragging = true;
+      g.dragMoved = false;
+      g.dragId = h.id;
+      g.dragPt = pt;
+      g.dragGap = -1;
+      SetCapture(g.hwnd);
+      return;
+    default: break;
   }
 }
 
@@ -3828,11 +3826,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         Hit h = HitTest(pt);
         const wchar_t* cur = IDC_ARROW;
         if (h.kind == HitKind::NewTheme || h.kind == HitKind::MoreBtn ||
-            h.kind == HitKind::Empty || h.kind == HitKind::CardHead ||
-            h.kind == HitKind::CardAdd || h.kind == HitKind::Project ||
-            h.kind == HitKind::ProjectFolder || h.kind == HitKind::TaskCheck ||
-            h.kind == HitKind::TaskPlay || h.kind == HitKind::DoneHead ||
-            h.kind == HitKind::NotePath) {
+            h.kind == HitKind::FilterBtn || h.kind == HitKind::Empty || h.kind == HitKind::Add ||
+            h.kind == HitKind::Rename || h.kind == HitKind::Status ||
+            h.kind == HitKind::Folder || h.kind == HitKind::FolderBtn ||
+            h.kind == HitKind::ToolBtn ||
+            h.kind == HitKind::Arrow || h.kind == HitKind::Head) {
           cur = IDC_HAND;
         }
         SetCursor(LoadCursorW(nullptr, cur));
@@ -3915,25 +3913,20 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
       g.hotRow = RowIndexAt(pt);
       Hit h = HitTest(pt);
-      if ((h.kind == HitKind::TaskTitle || h.kind == HitKind::TaskCheck) && h.id) {
-        OpenTask(h.id);
-      } else if ((h.kind == HitKind::Project || h.kind == HitKind::CardHead) && h.id) {
-        OpenNodeRow(h.id);
-      }
+      if (h.kind == HitKind::Title) BeginRename(h.id);
       return 0;
     }
     case WM_RBUTTONUP: {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
       g.hotRow = RowIndexAt(pt);
       Hit h = HitTest(pt);
-      if (h.id && (h.kind == HitKind::CardHead || h.kind == HitKind::CardAdd ||
-                   h.kind == HitKind::Project || h.kind == HitKind::ProjectFolder ||
-                   h.kind == HitKind::TaskTitle || h.kind == HitKind::TaskCheck ||
-                   h.kind == HitKind::TaskPlay || h.kind == HitKind::NotePath)) {
+      if (h.kind == HitKind::Row || h.kind == HitKind::Title || h.kind == HitKind::Status ||
+          h.kind == HitKind::Arrow || h.kind == HitKind::Add || h.kind == HitKind::Rename ||
+          h.kind == HitKind::Folder) {
         if (g.sel != h.id) SelectNode(h.id, false);
         POINT sp = pt;
         ClientToScreen(hwnd, &sp);
-        ShowNodeMenu(h.id, sp);
+        ShowContextMenu(h.id, sp);
       }
       return 0;
     }
@@ -3942,7 +3935,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       ScreenToClient(hwnd, &pt);
       if (pt.y >= g.lay.treeTop && pt.y < g.lay.treeBot) {
         int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-        g.scrollY -= (delta / WHEEL_DELTA) * RowH(RowType::Task) * 3;
+        g.scrollY -= (delta / WHEEL_DELTA) * RowH() * 3;
         ClampScroll();
               PlaceRename();
         InvalidateAll();
@@ -3959,7 +3952,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case VK_RIGHT: OnRight(); return 0;
         case VK_DELETE:
           if (g.cursor >= 0 && g.cursor < static_cast<int>(g.rows.size()) &&
-              g.rows[g.cursor].type == RowType::Task) {
+              g.rows[g.cursor].type == RowType::Node) {
             DeleteId(g.rows[g.cursor].id);
           } else if (g.sel) {
             DeleteId(g.sel);
@@ -4089,7 +4082,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                               WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                               x, y, w, h, nullptr, nullptr, inst, nullptr);
   if (!hwnd) return 1;
-  ScrollToStart();
+  ScrollToFirstDoing();
   ShowWindow(hwnd, SW_SHOW);
   UpdateWindow(hwnd);
   g.ready = true;
@@ -4128,7 +4121,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     if (msg.message == WM_KEYDOWN && msg.wParam == VK_DELETE && !FocusInEdit()) {
       if (g.cursor >= 0 && g.cursor < static_cast<int>(g.rows.size()) &&
-          g.rows[g.cursor].type == RowType::Task) {
+          g.rows[g.cursor].type == RowType::Node) {
         DeleteId(g.rows[g.cursor].id);
       } else if (g.sel) {
         DeleteId(g.sel);
