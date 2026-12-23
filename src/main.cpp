@@ -7,9 +7,11 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <uxtheme.h>
+#include <winver.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -21,9 +23,11 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "version.lib")
 
 namespace {
 
@@ -56,6 +60,10 @@ enum StrId : int {
   StrNewTheme, StrNewProject, StrNewWork,
   StrDoneSection, StrUntitled,
   StrShow, StrStartup, StrExit,
+  StrOpenWith, StrExplorer, StrAddTool, StrEditTool, StrDeleteTool, StrScanTools,
+  StrToolName, StrToolExe, StrToolArgs, StrPickFolder, StrPickExe, StrOk,
+  StrToolHint, StrAddToolTitle, StrEditToolTitle, StrExeFilter, StrToolNamePh,
+  StrPreview, StrSampleFolder,
   StrCount
 };
 
@@ -70,6 +78,14 @@ const wchar_t* kStr[2][StrCount] = {
     L"新主题", L"新项目", L"新工作",
     L"完成 (%d)", L"无标题",
     L"显示", L"开机自启", L"退出",
+    L"打开方式", L"资源管理器", L"添加工具…", L"编辑工具", L"删除工具", L"扫描已安装的 IDE",
+    L"名称", L"程序", L"参数", L"选文件夹", L"选程序", L"确定",
+    L"选择安装文件夹即可，程序会自动找出 exe 并填好参数，一般不用改。\n"
+    L"{path} 换成条目的文件夹；{sln} 换成文件夹里的 .sln，没有就退回文件夹。\n"
+    L"Code / DevEco / IDEA 用 \"{path}\"，Visual Studio 用 \"{sln}\"。",
+    L"添加工具", L"编辑工具",
+    L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
+    L"将执行： ", L"D:\\Work\\示例工程",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -81,6 +97,14 @@ const wchar_t* kStr[2][StrCount] = {
     L"New theme", L"New project", L"New work",
     L"Done (%d)", L"Untitled",
     L"Show", L"Start with Windows", L"Exit",
+    L"Open with", L"File Explorer", L"Add tool...", L"Edit tool", L"Delete tool", L"Scan installed IDEs",
+    L"Name", L"Program", L"Arguments", L"Folder...", L"Program...", L"OK",
+    L"Pick the install folder and workpin fills in the exe and arguments for you.\n"
+    L"{path} is the item's folder; {sln} is a .sln inside it, falling back to the folder.\n"
+    L"Use \"{path}\" for Code / DevEco / IDEA, \"{sln}\" for Visual Studio.",
+    L"Add tool", L"Edit tool",
+    L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
+    L"Runs: ", L"D:\\Work\\sample-project",
   },
 };
 
@@ -96,7 +120,14 @@ struct Node {
   std::wstring title;
   std::wstring body;
   std::wstring folder;
+  std::wstring tool;
   bool show = false;
+};
+
+struct Tool {
+  std::wstring name;
+  std::wstring exe;
+  std::wstring args = L"{path}";
 };
 
 enum class RowType : uint8_t { Node, DoneHead };
@@ -110,7 +141,7 @@ struct Row {
 
 enum class HitKind : uint8_t {
   None, Row, Title, Arrow, Status, Add, Rename, Del, Head,
-  Empty, LangBtn, FilterBtn, PinBtn, LockBtn, NewTheme, CollapseAll, ExpandAll, Folder, FolderBtn
+  Empty, LangBtn, FilterBtn, PinBtn, LockBtn, NewTheme, CollapseAll, ExpandAll, Folder, FolderBtn, ToolBtn
 };
 
 struct Hit {
@@ -152,6 +183,7 @@ struct Layout {
   RECT folderLbl{};
   RECT folderEd{};
   RECT folderBtn{};
+  RECT toolBtn{};
   RECT bodyLbl{};
   RECT bodyEd{};
   RECT scroll{};
@@ -218,6 +250,7 @@ struct App {
   std::wstring queryFold;
 
   std::vector<Node> nodes;
+  std::vector<Tool> tools;
   std::vector<Row> rows;
   std::vector<uint32_t> doneOpen;
   std::vector<Node> undo;
@@ -423,6 +456,24 @@ Node* Find(uint32_t id) {
   return nullptr;
 }
 
+const Tool* FindTool(const std::wstring& name) {
+  if (name.empty()) return nullptr;
+  for (const auto& t : g.tools) {
+    if (t.name == name) return &t;
+  }
+  return nullptr;
+}
+
+int FindToolIndex(const std::wstring& name) {
+  if (name.empty()) return -1;
+  for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+    if (g.tools[i].name == name) return i;
+  }
+  return -1;
+}
+
+void OpenNodeFolder(const Node* n);
+
 bool HasChild(uint32_t id) {
   for (const auto& n : g.nodes) {
     if (n.parent == id) return true;
@@ -627,6 +678,8 @@ bool Save() {
   t += L"# updated、viewed 为 Unix 时间毫秒。window 为 x,y,w,h。\r\n";
   t += L"# title、body、folder 写在一行里：换行写成 \\n，反斜杠写成 \\\\。\r\n";
   t += L"# folder 是可打开的文件夹路径，可以为空。\r\n";
+  t += L"# tool 写在设置区，格式为 name|exe|args，args 里的 {path} 会替换成条目的 folder。\r\n";
+  t += L"# 记录块里的 tool 填工具名，留空表示用资源管理器打开。\r\n";
   t += L"# Settings end at the first ---. Each later block is one record.\r\n";
   wchar_t b[128];
   swprintf_s(b, L"lang=%s\r\n", g.lang == Lang::En ? L"en" : L"zh");
@@ -639,6 +692,9 @@ bool Save() {
   t += b;
   swprintf_s(b, L"window=%d,%d,%d,%d\r\n", g.winX, g.winY, g.winW, g.winH);
   t += b;
+  for (const auto& tl : g.tools) {
+    t += L"tool=" + Escape(tl.name) + L"|" + Escape(tl.exe) + L"|" + Escape(tl.args) + L"\r\n";
+  }
   auto kindName = [](Kind k) {
     if (k == Kind::Project) return L"project";
     if (k == Kind::Work) return L"work";
@@ -671,6 +727,7 @@ bool Save() {
     t += b;
     t += L"body=" + Escape(n.body) + L"\r\n";
     t += L"folder=" + Escape(n.folder) + L"\r\n";
+    t += L"tool=" + Escape(n.tool) + L"\r\n";
   }
   std::string bytes = "\xEF\xBB\xBF";
   bytes += WideToUtf8(t);
@@ -766,6 +823,21 @@ void Load() {
           g.winH = hgt;
           g.hasRect = true;
         }
+      } else if (key == L"tool") {
+        size_t p1 = v.find(L'|');
+        if (p1 != std::wstring::npos) {
+          size_t p2 = v.find(L'|', p1 + 1);
+          Tool tl;
+          tl.name = Unescape(v.substr(0, p1));
+          if (p2 == std::wstring::npos) {
+            tl.exe = Unescape(v.substr(p1 + 1));
+          } else {
+            tl.exe = Unescape(v.substr(p1 + 1, p2 - p1 - 1));
+            tl.args = Unescape(v.substr(p2 + 1));
+          }
+          if (tl.args.empty()) tl.args = L"{path}";
+          if (!tl.name.empty()) g.tools.push_back(tl);
+        }
       }
     } else {
       has = true;
@@ -788,6 +860,7 @@ void Load() {
       else if (key == L"viewed") rec.viewed = _wcstoui64(v.c_str(), nullptr, 10);
       else if (key == L"body") rec.body = Unescape(val);
       else if (key == L"folder") rec.folder = Unescape(val);
+      else if (key == L"tool") rec.tool = Unescape(val);
     }
   }
   if (!settings) commit();
@@ -942,8 +1015,10 @@ void CalcLayout() {
   g.lay.folderLbl = R(x, y, innerW, S(16));
   y += S(16);
   int folderBtn = S(26);
-  g.lay.folderEd = R(x, y, Max(S(40), innerW - folderBtn - S(6)), S(26));
-  g.lay.folderBtn = R(g.lay.folderEd.right + S(6), y, folderBtn, S(26));
+  int gap = S(6);
+  g.lay.folderEd = R(x, y, Max(S(40), innerW - folderBtn * 2 - gap * 2), S(26));
+  g.lay.toolBtn = R(g.lay.folderEd.right + gap, y, folderBtn, S(26));
+  g.lay.folderBtn = R(g.lay.toolBtn.right + gap, y, folderBtn, S(26));
   y += S(32);
   g.lay.bodyLbl = R(x, y, innerW, S(16));
   y += S(18);
@@ -1176,6 +1251,11 @@ Hit HitTest(POINT pt) {
   if (g.lay.folderBtn.bottom > g.lay.folderBtn.top && PtInRect(&g.lay.folderBtn, pt) &&
       g.sel && Find(g.sel)) {
     h.kind = HitKind::FolderBtn;
+    return h;
+  }
+  if (g.lay.toolBtn.bottom > g.lay.toolBtn.top && PtInRect(&g.lay.toolBtn, pt) &&
+      g.sel && Find(g.sel)) {
+    h.kind = HitKind::ToolBtn;
     return h;
   }
   if (g.lay.addTheme.bottom > g.lay.addTheme.top && PtInRect(&g.lay.addTheme, pt)) {
@@ -1730,6 +1810,18 @@ void ShowContextMenu(uint32_t id, POINT screen) {
   if (n->kind != Kind::Work) AppendMenuW(m, MF_STRING, 2, Tr(StrAdd));
   AppendMenuW(m, MF_STRING, 3, Tr(StrDelete));
   AppendMenuW(m, MF_STRING, 4, Tr(StrCopy));
+  if (!n->folder.empty()) {
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    HMENU sub = CreatePopupMenu();
+    AppendMenuW(sub, MF_STRING | (n->tool.empty() ? MF_CHECKED : 0), 20, Tr(StrExplorer));
+    for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+      const Tool& tl = g.tools[static_cast<size_t>(i)];
+      UINT f = MF_STRING;
+      if (n->tool == tl.name) f |= MF_CHECKED;
+      AppendMenuW(sub, f, static_cast<UINT_PTR>(21 + i), tl.name.c_str());
+    }
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), Tr(StrOpenWith));
+  }
   int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, g.hwnd, nullptr);
   DestroyMenu(m);
   if (cmd == 1) BeginRename(id);
@@ -1738,6 +1830,17 @@ void ShowContextMenu(uint32_t id, POINT screen) {
     AddNode(id, k);
   } else if (cmd == 3) DeleteId(id);
   else if (cmd == 4) CopyTitle(id);
+  else if (cmd >= 20 && cmd <= 20 + static_cast<int>(g.tools.size())) {
+    Node* t = Find(id);
+    if (!t) return;
+    t->tool = (cmd == 20) ? std::wstring() : g.tools[static_cast<size_t>(cmd - 21)].name;
+    t->updated = NowMs();
+    Save();
+    Rebuild();
+    Relayout();
+    InvalidateAll();
+    OpenNodeFolder(t);
+  }
 }
 
 void MoveCursor(int dir) {
@@ -1819,9 +1922,14 @@ void ToggleLang() {
   InvalidateAll();
 }
 
+std::wstring OpenWithLabel(const Node* n) {
+  const std::wstring name = (n && FindTool(n->tool)) ? n->tool : std::wstring(Tr(StrExplorer));
+  return std::wstring(Tr(StrOpenWith)) + L": " + name;
+}
+
 void UpdateTip(POINT pt) {
   if (!g.tip || !g.hwnd) return;
-  const wchar_t* text = nullptr;
+  std::wstring text;
   if (!g.dragging) {
     switch (g.hot.kind) {
       case HitKind::PinBtn: text = Tr(StrPin); break;
@@ -1830,14 +1938,15 @@ void UpdateTip(POINT pt) {
       case HitKind::ExpandAll: text = Tr(StrExpandAll); break;
       case HitKind::LockBtn: text = Tr(StrLock); break;
       case HitKind::LangBtn: text = Tr(StrLang); break;
-      case HitKind::FilterBtn: text = FilterLabel().c_str(); break;
+      case HitKind::FilterBtn: text = FilterLabel(); break;
       case HitKind::Add: text = Tr(StrAdd); break;
       case HitKind::Rename: text = Tr(StrRename); break;
       case HitKind::Del: text = Tr(StrDelete); break;
-      case HitKind::Folder: text = Tr(StrOpenFolder); break;
-      case HitKind::FolderBtn: {
-        Node* fn = Find(g.sel);
-        text = (fn && fn->folder.empty()) ? Tr(StrChooseFolder) : Tr(StrOpenFolder);
+      case HitKind::Folder:
+      case HitKind::FolderBtn:
+      case HitKind::ToolBtn: {
+        const Node* fn = Find(g.hot.id ? g.hot.id : g.sel);
+        text = (fn && fn->folder.empty()) ? std::wstring(Tr(StrChooseFolder)) : OpenWithLabel(fn);
         break;
       }
       default: break;
@@ -1847,16 +1956,14 @@ void UpdateTip(POINT pt) {
   ti.cbSize = sizeof(ti);
   ti.hwnd = g.hwnd;
   ti.uId = 1;
-  if (!text) {
+  if (text.empty()) {
     if (g.tipOn) {
       SendMessageW(g.tip, TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&ti));
       g.tipOn = false;
     }
     return;
   }
-  wchar_t buf[64]{};
-  wcscpy_s(buf, text);
-  ti.lpszText = buf;
+  ti.lpszText = text.data();
   SendMessageW(g.tip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
   POINT s = pt;
   ClientToScreen(g.hwnd, &s);
@@ -1925,6 +2032,13 @@ void DrawFolder(HDC dc, RECT rc, HPEN pen) {
   const int body[] = {2, 6, 14, 6, 14, 13, 2, 13, 2, 6};
   Poly(dc, pen, rc, tab, 4);
   Poly(dc, pen, rc, body, 5);
+}
+
+void DrawRun(HDC dc, RECT rc, HPEN pen) {
+  const int box[] = {3, 4, 13, 4, 13, 13, 3, 13, 3, 4};
+  const int tri[] = {6, 6, 6, 11, 10, 8, 6, 6};
+  Poly(dc, pen, rc, box, 5);
+  Poly(dc, pen, rc, tri, 4);
 }
 
 void DrawTrash(HDC dc, RECT rc, HPEN pen) {
@@ -2059,7 +2173,8 @@ void PaintRow(HDC dc, int idx) {
   if (gm.hasFolder) {
     bool on = hot && g.hot.kind == HitKind::Folder;
     if (on) RoundFill(dc, gm.folder, g.brWhite, g.penNull, S(6));
-    DrawFolder(dc, IconBox(gm.folder), on ? g.penOn : g.penMuted);
+    bool bound = FindTool(n->tool) != nullptr;
+    DrawFolder(dc, IconBox(gm.folder), (on || bound) ? g.penOn : g.penMuted);
   }
   if (gm.hasAdd) ibtn(gm.add, HitKind::Add, 0);
   if (gm.ren.right > gm.ren.left) ibtn(gm.ren, HitKind::Rename, 1);
@@ -2159,6 +2274,9 @@ void PaintAll(HDC dc, const RECT& client) {
     bool folderHot = g.hot.kind == HitKind::FolderBtn;
     if (folderHot) RoundFill(dc, g.lay.folderBtn, g.brSel, g.penNull, S(8));
     DrawFolder(dc, IconBox(g.lay.folderBtn), g.penOn);
+    bool toolHot = g.hot.kind == HitKind::ToolBtn;
+    if (toolHot) RoundFill(dc, g.lay.toolBtn, g.brSel, g.penNull, S(8));
+    DrawRun(dc, IconBox(g.lay.toolBtn), toolHot ? g.penText : g.penMuted);
     RECT bb = g.lay.bodyEd;
     InflateRect(&bb, S(4), S(2));
     RoundFill(dc, bb, g.brWhite, g.penNull, S(8));
@@ -2180,24 +2298,647 @@ void OpenPath(const std::wstring& path) {
   ShellExecuteW(g.hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void PickFolderInto() {
-  if (!g.folderEd) return;
+bool PickFolderDlg(std::wstring& out, HWND owner) {
   HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   bool uninit = (hr == S_OK);
+  bool got = false;
   BROWSEINFOW bi{};
-  bi.hwndOwner = g.hwnd;
+  bi.hwndOwner = owner;
   bi.lpszTitle = Tr(StrFolder);
   bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
   PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
   if (pidl) {
     wchar_t path[MAX_PATH]{};
     if (SHGetPathFromIDListW(pidl, path)) {
-      SetWindowTextW(g.folderEd, path);
-      CommitDetail();
+      out = path;
+      got = true;
     }
     CoTaskMemFree(pidl);
   }
   if (uninit) CoUninitialize();
+  return got;
+}
+
+void PickFolderInto() {
+  if (!g.folderEd) return;
+  std::wstring path;
+  if (!PickFolderDlg(path, g.hwnd)) return;
+  SetWindowTextW(g.folderEd, path.c_str());
+  CommitDetail();
+}
+
+std::wstring JoinPath(const std::wstring& a, const std::wstring& b) {
+  if (a.empty()) return b;
+  if (b.empty()) return a;
+  wchar_t last = a.back();
+  if (last == L'\\' || last == L'/') return a + b;
+  return a + L"\\" + b;
+}
+
+std::wstring FileStem(const std::wstring& path) {
+  size_t slash = path.find_last_of(L"\\/");
+  std::wstring name = (slash == std::wstring::npos) ? path : path.substr(slash + 1);
+  size_t dot = name.find_last_of(L'.');
+  if (dot != std::wstring::npos && dot > 0) name.resize(dot);
+  return name;
+}
+
+std::wstring FileDesc(const std::wstring& exe) {
+  if (exe.empty()) return {};
+  DWORD dummy = 0;
+  DWORD size = GetFileVersionInfoSizeW(exe.c_str(), &dummy);
+  if (size == 0) return {};
+  std::vector<BYTE> buf(size);
+  if (!GetFileVersionInfoW(exe.c_str(), 0, size, buf.data())) return {};
+  struct LangCp {
+    WORD lang;
+    WORD cp;
+  };
+  LangCp* tr = nullptr;
+  UINT trLen = 0;
+  if (!VerQueryValueW(buf.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&tr), &trLen) ||
+      trLen < sizeof(LangCp)) {
+    return {};
+  }
+  for (const wchar_t* key : {L"FileDescription", L"ProductName"}) {
+    wchar_t sub[96];
+    swprintf_s(sub, L"\\StringFileInfo\\%04x%04x\\%s", tr[0].lang, tr[0].cp, key);
+    wchar_t* val = nullptr;
+    UINT n = 0;
+    if (VerQueryValueW(buf.data(), sub, reinterpret_cast<void**>(&val), &n) && val && n > 1) {
+      std::wstring s = Trim(std::wstring(val, n - 1));
+      if (!s.empty()) return s;
+    }
+  }
+  return {};
+}
+
+std::wstring OnlyExeIn(const std::wstring& dir) {
+  if (dir.empty()) return {};
+  WIN32_FIND_DATAW fd{};
+  HANDLE h = FindFirstFileW(JoinPath(dir, L"*.exe").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return {};
+  std::wstring only;
+  int n = 0;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    if (n == 0) only = JoinPath(dir, fd.cFileName);
+    ++n;
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  return n == 1 ? only : std::wstring{};
+}
+
+std::wstring DetectExe(const std::wstring& dir) {
+  if (dir.empty()) return {};
+  static const wchar_t* kKnown[] = {
+      L"Code.exe",
+      L"bin\\devecostudio64.exe",
+      L"bin\\devecostudio.exe",
+      L"devecostudio64.exe",
+      L"Common7\\IDE\\devenv.exe",
+      L"devenv.exe",
+      L"bin\\idea64.exe",
+      L"bin\\pycharm64.exe",
+      L"bin\\webstorm64.exe",
+      L"bin\\goland64.exe",
+      L"bin\\clion64.exe",
+      L"bin\\rider64.exe",
+      L"bin\\studio64.exe",
+      L"bin\\Code.exe",
+      L"bin\\sublime_text.exe",
+      L"sublime_text.exe",
+  };
+  for (const wchar_t* rel : kKnown) {
+    std::wstring p = JoinPath(dir, rel);
+    if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return p;
+  }
+  for (const wchar_t* sub : {L"bin", L"Common7\\IDE", L"Microsoft VS Code"}) {
+    std::wstring one = OnlyExeIn(JoinPath(dir, sub));
+    if (!one.empty()) return one;
+  }
+  return OnlyExeIn(dir);
+}
+
+std::wstring UniqueToolName(const std::wstring& name) {
+  if (FindToolIndex(name) < 0) return name;
+  for (int i = 2; i < 100; ++i) {
+    wchar_t suffix[16];
+    swprintf_s(suffix, L" %d", i);
+    std::wstring cand = name + suffix;
+    if (FindToolIndex(cand) < 0) return cand;
+  }
+  return name;
+}
+
+std::wstring FindSln(const std::wstring& folder) {
+  if (folder.empty()) return {};
+  WIN32_FIND_DATAW fd{};
+  HANDLE h = FindFirstFileW(JoinPath(folder, L"*.sln").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return {};
+  std::wstring only;
+  int n = 0;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    if (n == 0) only = JoinPath(folder, fd.cFileName);
+    ++n;
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  return n == 1 ? only : std::wstring{};
+}
+
+std::wstring ExpandArgs(const std::wstring& tpl, const std::wstring& folder) {
+  const std::wstring t = tpl.empty() ? std::wstring(L"\"{path}\"") : tpl;
+  std::wstring out;
+  out.reserve(t.size() + folder.size() * 2);
+  std::wstring sln;
+  bool slnDone = false;
+  size_t i = 0;
+  while (i < t.size()) {
+    if (t.compare(i, 6, L"{path}") == 0) {
+      out += folder;
+      i += 6;
+    } else if (t.compare(i, 5, L"{sln}") == 0) {
+      if (!slnDone) {
+        sln = FindSln(folder);
+        if (sln.empty()) sln = folder;
+        slnDone = true;
+      }
+      out += sln;
+      i += 5;
+    } else {
+      out.push_back(t[i++]);
+    }
+  }
+  return out;
+}
+
+std::wstring DefaultArgsFor(const std::wstring& exe) {
+  if (Fold(FileStem(exe)) == L"devenv") return L"\"{sln}\"";
+  return L"\"{path}\"";
+}
+
+void SyncArgsForExe(HWND argEd, const std::wstring& exe) {
+  if (!argEd || exe.empty()) return;
+  std::wstring cur = Trim(GetWinText(argEd));
+  if (cur.empty() || cur == L"\"{path}\"") {
+    SetWindowTextW(argEd, DefaultArgsFor(exe).c_str());
+  }
+}
+
+void OpenNodeFolder(const Node* n) {
+  if (!n || n->folder.empty()) return;
+  const Tool* t = FindTool(n->tool);
+  if (!t || t->exe.empty() || GetFileAttributesW(t->exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    OpenPath(n->folder);
+    return;
+  }
+  std::wstring args = ExpandArgs(t->args, n->folder);
+  std::wstring wd;
+  DWORD attr = GetFileAttributesW(n->folder.c_str());
+  if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) wd = n->folder;
+  HINSTANCE r = ShellExecuteW(g.hwnd, L"open", t->exe.c_str(), args.c_str(),
+                              wd.empty() ? nullptr : wd.c_str(), SW_SHOWNORMAL);
+  if (reinterpret_cast<INT_PTR>(r) <= 32) OpenPath(n->folder);
+}
+
+std::wstring EnvDir(const wchar_t* var) {
+  wchar_t buf[MAX_PATH]{};
+  DWORD n = GetEnvironmentVariableW(var, buf, MAX_PATH);
+  return n > 0 ? std::wstring(buf, n) : std::wstring{};
+}
+
+void AddFoundTool(std::vector<Tool>& out, const std::wstring& exe) {
+  if (exe.empty() || GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+  for (const auto& t : g.tools) {
+    if (_wcsicmp(t.exe.c_str(), exe.c_str()) == 0) return;
+  }
+  for (const auto& t : out) {
+    if (_wcsicmp(t.exe.c_str(), exe.c_str()) == 0) return;
+  }
+  Tool tl;
+  tl.exe = exe;
+  tl.name = FileDesc(exe);
+  if (tl.name.empty()) tl.name = FileStem(exe);
+  if (tl.name.empty()) return;
+  tl.args = DefaultArgsFor(exe);
+  out.push_back(tl);
+}
+
+void ScanVisualStudio(std::vector<Tool>& out, const std::wstring& root) {
+  for (const wchar_t* year : {L"2022", L"2019", L"2017"}) {
+    std::wstring base = JoinPath(root, std::wstring(L"Microsoft Visual Studio\\") + year);
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(JoinPath(base, L"*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) continue;
+    std::vector<std::wstring> editions;
+    do {
+      if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') {
+        editions.push_back(fd.cFileName);
+      }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    for (const auto& ed : editions) {
+      AddFoundTool(out, JoinPath(base, ed + L"\\Common7\\IDE\\devenv.exe"));
+    }
+  }
+}
+
+std::vector<Tool> ScanInstalledTools() {
+  std::vector<Tool> out;
+  std::vector<std::wstring> roots;
+  for (const wchar_t* var : {L"ProgramFiles", L"ProgramFiles(x86)", L"LOCALAPPDATA"}) {
+    std::wstring r = EnvDir(var);
+    if (!r.empty()) roots.push_back(r);
+  }
+  for (const auto& root : roots) {
+    AddFoundTool(out, JoinPath(root, L"Microsoft VS Code\\Code.exe"));
+    AddFoundTool(out, JoinPath(root, L"Huawei\\DevEco Studio\\bin\\devecostudio64.exe"));
+    ScanVisualStudio(out, root);
+  }
+  return out;
+}
+
+void SaveAndRefresh() {
+  Save();
+  Rebuild();
+  Relayout();
+  InvalidateAll();
+}
+
+struct ToolModal {
+  HWND hwnd = nullptr;
+  bool alive = false;
+  bool ok = false;
+  Tool tool;
+  HWND nameEd = nullptr;
+  HWND exeEd = nullptr;
+  HWND argEd = nullptr;
+  HWND prev = nullptr;
+};
+
+void UpdateToolPreview(ToolModal* st) {
+  if (!st || !st->prev) return;
+  std::wstring exe = Trim(GetWinText(st->exeEd));
+  std::wstring args = Trim(GetWinText(st->argEd));
+  std::wstring folder = Tr(StrSampleFolder);
+  if (const Node* n = Find(g.sel); n && !n->folder.empty()) folder = n->folder;
+  std::wstring cmd = std::wstring(Tr(StrPreview));
+  cmd += exe.empty() ? std::wstring(Tr(StrToolNamePh)) : FileStem(exe) + L".exe";
+  cmd += L"\n  ";
+  cmd += ExpandArgs(args, folder);
+  SetWindowTextW(st->prev, cmd.c_str());
+}
+
+LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  ToolModal* st = reinterpret_cast<ToolModal*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  switch (m) {
+    case WM_CREATE: {
+      auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
+      st = reinterpret_cast<ToolModal*>(cs->lpCreateParams);
+      SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+      st->hwnd = h;
+      RECT c{};
+      GetClientRect(h, &c);
+      const int pad = S(16);
+      const int lw = S(56);
+      const int rh = S(26);
+      const int bh = S(26);
+      const int gap = S(6);
+      const int bw = S(76);
+      int y = pad;
+      const int ew = c.right - pad * 2 - lw;
+      const int exeW = Max(S(60), ew - (bw + gap) * 2);
+      auto label = [&](const wchar_t* text) {
+        HWND lb = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_LEFT, pad,
+                                  y + S(5), lw, S(18), h, nullptr, g.inst, nullptr);
+        SendMessageW(lb, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+      };
+      auto edit = [&](int id, const std::wstring& val, int width) {
+        HWND e = CreateWindowExW(0, L"EDIT", val.c_str(),
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER,
+                                 pad + lw, y, width, rh, h, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                 g.inst, nullptr);
+        SendMessageW(e, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+        SetWindowTheme(e, L"", L"");
+        return e;
+      };
+      auto button = [&](int id, const wchar_t* text, int x) {
+        HWND b = CreateWindowExW(0, L"BUTTON", text,
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, x, y - S(1), bw,
+                                 bh, h, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g.inst, nullptr);
+        SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+        SetWindowTheme(b, L"", L"");
+      };
+
+      label(Tr(StrToolName));
+      st->nameEd = edit(201, st->tool.name, ew);
+      y += rh + S(10);
+
+      label(Tr(StrToolExe));
+      st->exeEd = edit(202, st->tool.exe, exeW);
+      button(11, Tr(StrPickFolder), pad + lw + exeW + gap);
+      button(12, Tr(StrPickExe), pad + lw + exeW + gap + bw + gap);
+      y += rh + S(10);
+
+      label(Tr(StrToolArgs));
+      st->argEd = edit(203, st->tool.args, ew);
+      y += rh + S(6);
+
+      HWND hint = CreateWindowExW(0, L"STATIC", Tr(StrToolHint), WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                  pad + lw, y, ew, S(36), h, nullptr, g.inst, nullptr);
+      SendMessageW(hint, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+      y += S(40);
+
+      st->prev = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                 pad, y, c.right - pad * 2, S(36), h, nullptr, g.inst, nullptr);
+      SendMessageW(st->prev, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+      UpdateToolPreview(st);
+      y += S(38);
+
+      int by = c.bottom - bh - S(12);
+      HWND ok = CreateWindowExW(0, L"BUTTON", Tr(StrOk),
+                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                c.right - S(14) - bw, by, bw, bh, h,
+                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(1)), g.inst, nullptr);
+      HWND cancel = CreateWindowExW(0, L"BUTTON", Tr(StrCancel),
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                    c.right - S(14) - bw - S(8) - bw, by, bw, bh, h,
+                                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(2)), g.inst, nullptr);
+      SendMessageW(ok, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+      SendMessageW(cancel, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+      SetWindowTheme(ok, L"", L"");
+      SetWindowTheme(cancel, L"", L"");
+      return 0;
+    }
+    case WM_COMMAND: {
+      if (!st) break;
+      int id = LOWORD(w);
+      if (HIWORD(w) == EN_CHANGE) {
+        if (id == 202 || id == 203) UpdateToolPreview(st);
+        return 0;
+      }
+      if (id == 2) {
+        st->alive = false;
+        DestroyWindow(h);
+        return 0;
+      }
+      if (id == 1) {
+        std::wstring name = Trim(GetWinText(st->nameEd));
+        std::wstring exe = Trim(GetWinText(st->exeEd));
+        std::wstring args = Trim(GetWinText(st->argEd));
+        if (name.empty()) {
+          name = FileDesc(exe);
+          if (name.empty()) name = FileStem(exe);
+        }
+        if (name.empty()) name = Tr(StrToolNamePh);
+        for (auto& ch : name) {
+          if (ch == L'|') ch = L'/';
+        }
+        st->tool.name = name;
+        st->tool.exe = exe;
+        st->tool.args = args.empty() ? std::wstring(L"{path}") : args;
+        st->ok = true;
+        st->alive = false;
+        DestroyWindow(h);
+        return 0;
+      }
+      if (id == 11) {
+        std::wstring dir;
+        if (PickFolderDlg(dir, h)) {
+          std::wstring exe = DetectExe(dir);
+          if (!exe.empty()) {
+            SetWindowTextW(st->exeEd, exe.c_str());
+            SyncArgsForExe(st->argEd, exe);
+          }
+          if (GetWindowTextLengthW(st->nameEd) == 0) {
+            std::wstring nm = FileDesc(exe);
+            if (nm.empty()) nm = FileStem(exe);
+            if (nm.empty()) nm = FileStem(dir);
+            SetWindowTextW(st->nameEd, nm.c_str());
+          }
+          UpdateToolPreview(st);
+        }
+        return 0;
+      }
+      if (id == 12) {
+        wchar_t path[MAX_PATH]{};
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = h;
+        ofn.lpstrFilter = Tr(StrExeFilter);
+        ofn.lpstrFile = path;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+        if (GetOpenFileNameW(&ofn)) {
+          SetWindowTextW(st->exeEd, path);
+          SyncArgsForExe(st->argEd, path);
+          if (GetWindowTextLengthW(st->nameEd) == 0) {
+            std::wstring nm = FileDesc(path);
+            if (nm.empty()) nm = FileStem(path);
+            SetWindowTextW(st->nameEd, nm.c_str());
+          }
+          UpdateToolPreview(st);
+        }
+        return 0;
+      }
+      return 0;
+    }
+    case WM_CLOSE:
+      if (st) st->alive = false;
+      DestroyWindow(h);
+      return 0;
+    case WM_CTLCOLORSTATIC: {
+      SetTextColor(reinterpret_cast<HDC>(w), kText);
+      SetBkColor(reinterpret_cast<HDC>(w), kBg);
+      return reinterpret_cast<LRESULT>(g.brBg);
+    }
+    default: break;
+  }
+  return DefWindowProcW(h, m, w, l);
+}
+
+bool EditToolModal(Tool& tool, bool isNew) {
+  static bool registered = false;
+  if (!registered) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = ToolProc;
+    wc.hInstance = g.inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = g.brBg;
+    wc.lpszClassName = L"WorkpinTool";
+    RegisterClassW(&wc);
+    registered = true;
+  }
+  ToolModal st;
+  st.tool = tool;
+  st.alive = true;
+  EnableWindow(g.hwnd, FALSE);
+  RECT pr{};
+  GetWindowRect(g.hwnd, &pr);
+  int w = S(620);
+  int h = S(312);
+  int x = pr.left + ((pr.right - pr.left) - w) / 2;
+  int y = pr.top + ((pr.bottom - pr.top) - h) / 2;
+  RECT wa{};
+  if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0) && wa.right > wa.left) {
+    if (x + w > wa.right) x = wa.right - w;
+    if (y + h > wa.bottom) y = wa.bottom - h;
+    if (x < wa.left) x = wa.left;
+    if (y < wa.top) y = wa.top;
+  }
+  HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"WorkpinTool",
+                             isNew ? Tr(StrAddToolTitle) : Tr(StrEditToolTitle),
+                             WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, w, h, g.hwnd, nullptr, g.inst,
+                             &st);
+  if (!dlg) {
+    EnableWindow(g.hwnd, TRUE);
+    return false;
+  }
+  ShowWindow(dlg, SW_SHOW);
+  UpdateWindow(dlg);
+  MSG msg{};
+  while (st.alive && GetMessageW(&msg, nullptr, 0, 0)) {
+    if (msg.message == WM_QUIT) {
+      st.alive = false;
+      PostQuitMessage(static_cast<int>(msg.wParam));
+      break;
+    }
+    if (msg.message == WM_KEYDOWN && (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN)) {
+      int id = (msg.wParam == VK_RETURN) ? 1 : 2;
+      if (st.alive) {
+        SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), reinterpret_cast<LPARAM>(dlg));
+      }
+      continue;
+    }
+    if (!IsDialogMessageW(dlg, &msg)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+  EnableWindow(g.hwnd, TRUE);
+  SetForegroundWindow(g.hwnd);
+  if (st.ok) tool = st.tool;
+  return st.ok;
+}
+
+void AddToolFlow() {
+  CommitDetail();
+  Tool t;
+  t.args = L"{path}";
+  if (!EditToolModal(t, true)) return;
+  t.name = UniqueToolName(t.name);
+  g.tools.push_back(t);
+  if (Node* n = Find(g.sel)) {
+    n->tool = t.name;
+    n->updated = NowMs();
+  }
+  SaveAndRefresh();
+}
+
+void EditToolFlow(int idx) {
+  if (idx < 0 || idx >= static_cast<int>(g.tools.size())) return;
+  CommitDetail();
+  Tool t = g.tools[static_cast<size_t>(idx)];
+  std::wstring oldName = t.name;
+  if (!EditToolModal(t, false)) return;
+  if (t.name.empty()) t.name = oldName;
+  if (t.name != oldName) {
+    t.name = UniqueToolName(t.name);
+    for (auto& n : g.nodes) {
+      if (n.tool == oldName) n.tool = t.name;
+    }
+  }
+  g.tools[static_cast<size_t>(idx)] = t;
+  SaveAndRefresh();
+}
+
+void DeleteToolFlow(int idx) {
+  if (idx < 0 || idx >= static_cast<int>(g.tools.size())) return;
+  CommitDetail();
+  std::wstring name = g.tools[static_cast<size_t>(idx)].name;
+  g.tools.erase(g.tools.begin() + idx);
+  for (auto& n : g.nodes) {
+    if (n.tool == name) n.tool.clear();
+  }
+  SaveAndRefresh();
+}
+
+void ScanToolsFlow() {
+  CommitDetail();
+  std::vector<Tool> found = ScanInstalledTools();
+  for (auto& t : found) {
+    t.name = UniqueToolName(t.name);
+    g.tools.push_back(t);
+  }
+  SaveAndRefresh();
+}
+
+void ShowToolMenu() {
+  CommitDetail();
+  Node* sel = Find(g.sel);
+  if (!sel) return;
+  const std::wstring cur = sel->tool;
+  HMENU m = CreatePopupMenu();
+  AppendMenuW(m, MF_STRING | (cur.empty() ? MF_CHECKED : 0), 1, Tr(StrExplorer));
+  for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+    const Tool& tl = g.tools[static_cast<size_t>(i)];
+    UINT f = MF_STRING;
+    if (cur == tl.name) f |= MF_CHECKED;
+    AppendMenuW(m, f, static_cast<UINT_PTR>(100 + i), tl.name.c_str());
+  }
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING, 2, Tr(StrAddTool));
+  if (!g.tools.empty()) {
+    HMENU edit = CreatePopupMenu();
+    HMENU del = CreatePopupMenu();
+    for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+      const wchar_t* nm = g.tools[static_cast<size_t>(i)].name.c_str();
+      AppendMenuW(edit, MF_STRING, static_cast<UINT_PTR>(200 + i), nm);
+      AppendMenuW(del, MF_STRING, static_cast<UINT_PTR>(300 + i), nm);
+    }
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), Tr(StrEditTool));
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(del), Tr(StrDeleteTool));
+  }
+  AppendMenuW(m, MF_STRING, 3, Tr(StrScanTools));
+  POINT p{g.lay.toolBtn.left, g.lay.toolBtn.bottom};
+  ClientToScreen(g.hwnd, &p);
+  int cmd =
+      TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, g.hwnd, nullptr);
+  DestroyMenu(m);
+  if (cmd == 1) {
+    if (Node* n = Find(g.sel); n && !n->tool.empty()) {
+      n->tool.clear();
+      n->updated = NowMs();
+      SaveAndRefresh();
+    }
+    return;
+  }
+  if (cmd == 2) {
+    AddToolFlow();
+    return;
+  }
+  if (cmd == 3) {
+    ScanToolsFlow();
+    return;
+  }
+  const int cnt = static_cast<int>(g.tools.size());
+  if (cmd >= 100 && cmd < 100 + cnt) {
+    if (Node* t = Find(g.sel)) {
+      t->tool = g.tools[static_cast<size_t>(cmd - 100)].name;
+      t->updated = NowMs();
+      SaveAndRefresh();
+    }
+    return;
+  }
+  if (cmd >= 200 && cmd < 200 + cnt) {
+    EditToolFlow(cmd - 200);
+    return;
+  }
+  if (cmd >= 300 && cmd < 300 + cnt) {
+    DeleteToolFlow(cmd - 300);
+    return;
+  }
 }
 
 void OnClick(Hit h, POINT pt) {
@@ -2211,7 +2952,7 @@ void OnClick(Hit h, POINT pt) {
     case HitKind::Empty:
     case HitKind::NewTheme: AddNode(0, Kind::Theme); return;
     case HitKind::Folder: {
-      if (Node* n = Find(h.id)) OpenPath(n->folder);
+      if (Node* n = Find(h.id)) OpenNodeFolder(n);
       return;
     }
     case HitKind::FolderBtn: {
@@ -2219,9 +2960,10 @@ void OnClick(Hit h, POINT pt) {
       Node* n = Find(g.sel);
       if (!n) return;
       if (n->folder.empty()) PickFolderInto();
-      else OpenPath(n->folder);
+      else OpenNodeFolder(n);
       return;
     }
+    case HitKind::ToolBtn: ShowToolMenu(); return;
     case HitKind::Head: ToggleDone(h.id); return;
     case HitKind::Arrow: ToggleCollapse(h.id); return;
     case HitKind::Status:
@@ -2621,6 +3363,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             h.kind == HitKind::FilterBtn || h.kind == HitKind::Empty || h.kind == HitKind::Add ||
             h.kind == HitKind::Rename || h.kind == HitKind::Del || h.kind == HitKind::Status ||
             h.kind == HitKind::Folder || h.kind == HitKind::FolderBtn ||
+            h.kind == HitKind::ToolBtn ||
             h.kind == HitKind::Arrow || h.kind == HitKind::Head) {
           cur = IDC_HAND;
         }
@@ -2703,7 +3446,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       Hit h = HitTest(pt);
       if (h.kind == HitKind::Row || h.kind == HitKind::Title || h.kind == HitKind::Status ||
           h.kind == HitKind::Arrow || h.kind == HitKind::Add || h.kind == HitKind::Rename ||
-          h.kind == HitKind::Del) {
+          h.kind == HitKind::Folder || h.kind == HitKind::Del) {
         if (g.sel != h.id) SelectNode(h.id, false);
         POINT sp = pt;
         ClientToScreen(hwnd, &sp);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(workpin VERSION 1.1.0 LANGUAGES CXX)
+project(workpin VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,4 +33,4 @@ else()
   target_link_options(workpin PRIVATE -static -static-libgcc -static-libstdc++ -Wl,--gc-sections -mwindows)
 endif()
 
-target_link_libraries(workpin PRIVATE user32 gdi32 comctl32 shell32 ole32 uxtheme advapi32)
+target_link_libraries(workpin PRIVATE user32 gdi32 comctl32 comdlg32 shell32 ole32 uxtheme advapi32 version)
