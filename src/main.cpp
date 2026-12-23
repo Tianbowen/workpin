@@ -188,6 +188,7 @@ enum StrId : int {
   StrPreview, StrSampleFolder,
   StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto,
   StrSetFolder, StrToggleDone, StrNoTool, StrManageTools, StrNoFolder, StrNoteHint, StrOpenHint,
+  StrCapture,
   StrCount
 };
 
@@ -212,6 +213,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"将执行： ", L"D:\\Work\\示例工程",
     L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）",
     L"设置文件夹…", L"完成／取消完成", L"不指定工具", L"管理工具…", L"还没有文件夹，点这里选择", L"点这里写备注", L"单击展开备注，双击打开",
+    L"记一件事…  例：龙岗二院 前端改造",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -233,6 +235,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"Runs: ", L"D:\\Work\\sample-project",
     L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)",
     L"Set folder...", L"Toggle done", L"No tool", L"Manage tools...", L"No folder yet, click to choose", L"Click to add a note", L"Click to expand, double-click to open",
+    L"Note something...   e.g. Longgang front-end rework",
   },
 };
 
@@ -336,6 +339,7 @@ struct App {
   HFONT fontSmall = nullptr;
   HFONT fontTitle = nullptr;
   HFONT fontMono = nullptr;
+  HFONT fontTiny = nullptr;
   HBRUSH brBg = nullptr;
   HBRUSH brWhite = nullptr;
   HBRUSH brSel = nullptr;
@@ -766,9 +770,9 @@ bool MarkVisible(uint32_t parent) {
 
 int RowH(RowType type) {
   switch (type) {
-    case RowType::Card: return S(42);
-    case RowType::Project: return S(32);
-    case RowType::Task: return S(30);
+    case RowType::Card: return S(38);
+    case RowType::Project: return S(30);
+    case RowType::Task: return S(28);
     case RowType::Note: return S(104);
     case RowType::DoneHead: return S(26);
   }
@@ -1160,7 +1164,7 @@ const wchar_t* FontName(int i) {
 }
 
 void CreateFontForDpi() {
-  for (HFONT* f : {&g.font, &g.fontSmall, &g.fontTitle, &g.fontMono}) {
+  for (HFONT* f : {&g.font, &g.fontSmall, &g.fontTitle, &g.fontMono, &g.fontTiny}) {
     if (*f) {
       DeleteObject(*f);
       *f = nullptr;
@@ -1224,6 +1228,7 @@ void CreateFontForDpi() {
     g.fontTitle = make(uiFaces, 9, 16, FW_SEMIBOLD);
   }
   g.fontMono = make(monoFaces, 3, 12, FW_NORMAL);
+  g.fontTiny = make(uiFaces, 9, 10, FW_NORMAL);
   auto apply = [](HWND h, HFONT f) {
     if (h && f) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(f), TRUE);
   };
@@ -1469,59 +1474,55 @@ Geom GeomOf(HDC dc, int idx) {
   if (idx < 0 || idx >= static_cast<int>(g.rows.size())) return gm;
   const Row& r = g.rows[idx];
   int top = g.lay.treeTop + r.top - g.scrollY;
-  int left = S(10);
-  int right = g.lay.treeRight - S(10);
+  int left = S(9);
+  int right = g.lay.treeRight - S(9);
   gm.row = R(0, top, g.lay.treeRight, r.h);
   Node* n = Find(r.id);
   if (!n) return gm;
   switch (r.type) {
     case RowType::Card: {
-      int x = gm.row.left + S(28);
+      int x = gm.row.left + S(26);
       int cy = top + r.h / 2;
-      gm.count = R(right - S(76), top, S(40), r.h);
-      gm.add = R(right - S(30), cy - S(11), S(22), S(22));
-      gm.title = R(x, top, Max(0, gm.count.left - x - S(8)), r.h);
+      gm.count = R(x + TextWF(dc, g.font, n->title.c_str()) + S(8), cy - S(9), S(28), S(18));
+      gm.add = R(right - S(22), cy - S(11), S(22), S(22));
+      gm.title = R(x, top, Max(0, right - x - S(30)), r.h);
       gm.countN = r.count;
       break;
     }
     case RowType::Project: {
       gm.hasCaret = true;
-      gm.caret = R(left + S(12), top + (r.h - S(16)) / 2, S(16), S(16));
-      int x = gm.caret.right + S(2);
+      gm.caret = R(left + S(12), top + (r.h - S(14)) / 2, S(14), S(14));
+      gm.title = R(gm.caret.right + S(4), top, Max(0, right - gm.caret.right - S(30)), r.h);
       gm.hasFolder = true;
-      gm.folder = R(right - S(26), top + (r.h - S(22)) / 2, S(22), S(22));
-      gm.count = R(gm.folder.left - S(42), top, S(38), r.h);
-      gm.title = R(x, top, Max(0, gm.count.left - x - S(6)), r.h);
-      gm.countN = r.count;
+      gm.folder = R(right - S(22), top + (r.h - S(20)) / 2, S(20), S(20));
       break;
     }
     case RowType::Task: {
       gm.hasCheck = true;
-      gm.check = R(left + S(36), top + (r.h - S(14)) / 2, S(14), S(14));
+      gm.check = R(left + S(34), top + (r.h - S(14)) / 2, S(14), S(14));
       int x = gm.check.right + S(9);
       int edge = right;
       const Tool* tool = FindTool(n->tool);
       if (tool) {
         gm.hasPlay = true;
         gm.play = R(edge - S(22), top + (r.h - S(22)) / 2, S(22), S(22));
-        edge -= S(24);
         gm.hasBadge = true;
-        int bw = TextWF(dc, g.fontSmall, ToolBadge(tool).c_str()) + S(14);
-        gm.badge = R(edge - bw, top + (r.h - S(17)) / 2, bw, S(17));
-        edge -= bw + S(6);
+        int bw = TextWF(dc, g.fontTiny, ToolBadge(tool).c_str()) + S(24);
+        gm.badge = R(edge - bw, top + (r.h - S(18)) / 2, bw, S(18));
+        edge -= bw + S(4);
       }
-      gm.title = R(x, top, Max(0, edge - x), r.h);
+      gm.title = R(x, top, Max(0, edge - x - S(2)), r.h);
       break;
     }
     case RowType::Note: {
-      int x = left + S(59);
-      gm.folder = R(right - S(22), top + S(2), S(20), S(20));
-      gm.path = R(x, top + S(2), Max(0, right - x - S(26)), S(20));
-      gm.editor = R(x, top + S(26), Max(S(40), right - x), r.h - S(32));
+      int x = left + S(57);
+      gm.folder = R(right - S(20), top + S(2), S(18), S(18));
+      gm.path = R(x, top + S(2), Max(0, right - x - S(24)), S(18));
+      gm.editor = R(x, top + S(24), Max(S(40), right - x), r.h - S(30));
       break;
     }
     case RowType::DoneHead: {
-      gm.title = R(left + S(59), top, Max(0, right - left - S(62)), r.h);
+      gm.title = R(left + S(57), top, Max(0, right - left - S(60)), r.h);
       gm.countN = r.count;
       break;
     }
@@ -2190,7 +2191,7 @@ void ToggleLock() {
 
 void ToggleLang() {
   g.lang = (g.lang == Lang::Zh) ? Lang::En : Lang::Zh;
-  SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(Tr(StrSearch)));
+  SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(Tr(StrCapture)));
   Save();
   Relayout();
   InvalidateAll();
@@ -2375,30 +2376,31 @@ void PaintRow(HDC dc, int idx) {
   Node* n = Find(r.id);
   if (!n) return;
   bool hot = idx == g.hotRow;
-  const int rad = SkinRadius();
   int rowMid = (gm.row.top + gm.row.bottom) / 2;
-  int left = gm.row.left + S(16);
-  int right = gm.row.right - S(16);
+  int left = gm.row.left + S(15);
+  int right = gm.row.right - S(15);
   int rowH = gm.row.bottom - gm.row.top;
   auto band = [&](HBRUSH br) {
-    RoundFill(dc, R(left, gm.row.top + S(1), right - left, rowH - S(2)), br, g.penNull,
-              Max(S(4), rad - S(4)));
+    RoundFill(dc, R(left, gm.row.top + S(1), right - left, rowH - S(2)), br, g.penNull, S(6));
   };
 
   switch (r.type) {
     case RowType::Card: {
       if (hot) band(g.brHover);
-      RECT dot{gm.row.left + S(14), rowMid - S(4), gm.row.left + S(22), rowMid + S(4)};
+      RECT dot{gm.row.left + S(14), rowMid - S(3), gm.row.left + S(21), rowMid + S(4)};
       Dot(dc, dot, g.brAccent);
       TextIn(dc, gm.title, n->title.empty() ? Tr(StrUntitled) : n->title.c_str(), kText,
              DT_LEFT | DT_END_ELLIPSIS);
       if (gm.countN > 0) {
-        wchar_t buf[24];
-        swprintf_s(buf, L"%d 件", gm.countN);
-        TextInF(dc, gm.count, buf, kMuted, DT_RIGHT, g.fontSmall);
+        RoundFill(dc, gm.count, g.brField, g.penNull, S(9));
+        wchar_t buf[16];
+        swprintf_s(buf, L"%d", gm.countN);
+        TextInF(dc, gm.count, buf, kMuted, DT_CENTER, g.fontSmall);
       }
-      if (hot) RoundFill(dc, gm.add, g.brHover, g.penNull, Max(S(4), rad - S(4)));
-      DrawPlus(dc, IconBox(gm.add), hot ? g.penText : g.penMuted);
+      if (hot) {
+        RoundFill(dc, gm.add, g.brHover, g.penNull, S(5));
+        DrawPlus(dc, IconBox(gm.add), g.penText);
+      }
       break;
     }
     case RowType::Project: {
@@ -2406,15 +2408,10 @@ void PaintRow(HDC dc, int idx) {
       DrawChevron(dc, gm.caret, !n->collapsed);
       TextIn(dc, gm.title, n->title.empty() ? Tr(StrUntitled) : n->title.c_str(), kText,
              DT_LEFT | DT_END_ELLIPSIS);
-      if (gm.countN > 0) {
-        wchar_t buf[24];
-        swprintf_s(buf, L"%d 件", gm.countN);
-        TextInF(dc, gm.count, buf, kMuted, DT_RIGHT, g.fontSmall);
+      if (hot) {
+        RoundFill(dc, gm.folder, g.brHover, g.penNull, S(5));
+        DrawFolder(dc, IconBox(gm.folder), g.penText);
       }
-      bool folderHot = hot && g.hot.kind == HitKind::ProjectFolder;
-      if (folderHot) RoundFill(dc, gm.folder, g.brHover, g.penNull, Max(S(4), rad - S(4)));
-      HPEN fpen = folderHot ? g.penText : (n->folder.empty() ? g.penMuted : g.penMuted);
-      DrawFolder(dc, IconBox(gm.folder), fpen);
       break;
     }
     case RowType::Task: {
@@ -2435,46 +2432,41 @@ void PaintRow(HDC dc, int idx) {
       TextIn(dc, gm.title, title, done ? kMuted : kText, DT_LEFT | DT_END_ELLIPSIS);
       if (done) {
         int w = TextW(dc, title);
-        int y = rowMid;
-        HPEN old = static_cast<HPEN>(SelectObject(dc, g.penMuted));
-        MoveToEx(dc, gm.title.left, y, nullptr);
         int xe = gm.title.left + w;
         if (xe > gm.title.right) xe = gm.title.right;
-        LineTo(dc, xe, y);
+        HPEN old = static_cast<HPEN>(SelectObject(dc, g.penMuted));
+        MoveToEx(dc, gm.title.left, rowMid, nullptr);
+        LineTo(dc, xe, rowMid);
         SelectObject(dc, old);
       }
       if (gm.hasBadge) {
         const Tool* tool = FindTool(n->tool);
-        COLORREF c = ToolColor(tool);
-        RoundFill(dc, gm.badge, g.brField, g.penNull, S(4));
-        RECT sw{gm.badge.left + S(4), gm.badge.top + S(4), gm.badge.left + S(12),
-                gm.badge.top + S(12)};
-        HBRUSH br = CreateSolidBrush(c);
-        Dot(dc, sw, br);
+        RoundFill(dc, gm.badge, g.brField, g.penNull, S(5));
+        RECT sq{gm.badge.left + S(6), rowMid - S(4), gm.badge.left + S(14), rowMid + S(4)};
+        HBRUSH br = CreateSolidBrush(ToolColor(tool));
+        Dot(dc, sq, br);
         DeleteObject(br);
         RECT bt = gm.badge;
-        bt.left += S(15);
-        bt.right -= S(2);
-        TextInF(dc, bt, ToolBadge(tool).c_str(), kMuted, DT_LEFT, g.fontSmall);
+        bt.left += S(17);
+        bt.right -= S(3);
+        TextInF(dc, bt, ToolBadge(tool).c_str(), kMuted, DT_LEFT, g.fontTiny);
       }
-      if (gm.hasPlay) {
-        bool on = hot && g.hot.kind == HitKind::TaskPlay;
-        if (on) RoundFill(dc, gm.play, g.brSel, g.penNull, Max(S(4), rad - S(4)));
+      if (gm.hasPlay && hot) {
+        bool on = g.hot.kind == HitKind::TaskPlay;
+        if (on) RoundFill(dc, gm.play, g.brSel, g.penNull, S(5));
         DrawRun(dc, IconBox(gm.play), on ? g.penOn : g.penMuted);
       }
       break;
     }
     case RowType::Note: {
-      Node* task = n;
-      if (!task->folder.empty()) {
-        TextInF(dc, gm.path, task->folder.c_str(), kMuted, DT_LEFT | DT_END_ELLIPSIS | DT_PATH_ELLIPSIS,
-                g.fontMono);
-      } else {
+      if (n->folder.empty()) {
         TextInF(dc, gm.path, Tr(StrNoFolder), kMuted, DT_LEFT, g.fontSmall);
+      } else {
+        TextInF(dc, gm.path, n->folder.c_str(), kMuted, DT_LEFT | DT_END_ELLIPSIS, g.fontMono);
       }
       DrawFolder(dc, IconBox(gm.folder), g.penMuted);
-      RoundFill(dc, gm.editor, g.brField, g.penLine, Max(S(4), rad - S(6)));
-      if (task->body.empty()) {
+      RoundFill(dc, gm.editor, g.brField, g.penLine, S(6));
+      if (n->body.empty()) {
         RECT hint = gm.editor;
         hint.left += S(8);
         TextInF(dc, hint, Tr(StrNoteHint), kMuted, DT_LEFT, g.fontSmall);
@@ -2483,9 +2475,14 @@ void PaintRow(HDC dc, int idx) {
     }
     case RowType::DoneHead: {
       if (hot) band(g.brHover);
+      int caretX = gm.row.left + S(24);
+      RECT cv{caretX, rowMid - S(7), caretX + S(14), rowMid + S(7)};
+      DrawChevron(dc, cv, DoneIsOpen(r.id));
+      RECT t = gm.title;
+      t.left = caretX + S(18);
       wchar_t buf[48];
       swprintf_s(buf, Tr(StrDoneSection), gm.countN);
-      TextInF(dc, gm.title, buf, kMuted, DT_LEFT, g.fontSmall);
+      TextInF(dc, t, buf, kMuted, DT_LEFT, g.fontSmall);
       break;
     }
   }
@@ -2523,11 +2520,11 @@ void PaintAll(HDC dc, const RECT& client) {
   SelectObject(dc, oldMore);
 
   RoundFill(dc, g.lay.search, g.brWhite, g.penLine, rad);
-  RECT mag{g.lay.search.left + S(10),
-           g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2,
+  RECT mag{g.lay.search.left + S(11),
+           (g.lay.search.top + g.lay.search.bottom) / 2 - S(7),
            g.lay.search.left + S(26),
-           g.lay.search.top + (g.lay.search.bottom - g.lay.search.top - S(16)) / 2 + S(16)};
-  DrawSearch(dc, mag, g.penMuted);
+           (g.lay.search.top + g.lay.search.bottom) / 2 + S(7)};
+  DrawPlus(dc, mag, g.penMuted);
 
   RECT line{0, g.lay.treeTop - S(8), client.right, g.lay.treeTop - S(7)};
   FillRect(dc, &line, g.brLine);
@@ -2552,7 +2549,7 @@ void PaintAll(HDC dc, const RECT& client) {
       int top = g.lay.treeTop + g.rows[i].top - g.scrollY + S(2);
       int bot = g.lay.treeTop + g.rows[last].top + g.rows[last].h - g.scrollY - S(2);
       RECT card = R(S(6), top, Max(S(40), g.lay.treeRight - S(12)), Max(S(10), bot - top));
-      RoundFill(dc, card, g.brWhite, g.penLine, rad + S(2));
+      RoundFill(dc, card, g.brWhite, g.penLine, S(12));
     }
     for (int i = 0; i < static_cast<int>(g.rows.size()); ++i) PaintRow(dc, i);
   }
@@ -3686,7 +3683,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       }
       SendMessageW(g.titleEd, WM_SETFONT, reinterpret_cast<WPARAM>(g.fontTitle), TRUE);
       SkinNativeControls();
-      SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(Tr(StrSearch)));
+      SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(Tr(StrCapture)));
       g.tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
                               WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
