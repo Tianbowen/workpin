@@ -186,7 +186,7 @@ enum StrId : int {
   StrToolName, StrToolExe, StrToolArgs, StrPickFolder, StrPickExe, StrOk,
   StrToolHint, StrAddToolTitle, StrEditToolTitle, StrExeFilter, StrToolNamePh,
   StrPreview, StrSampleFolder,
-  StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto,
+  StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto, StrManageTools,
   StrCount
 };
 
@@ -209,7 +209,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"添加工具", L"编辑工具",
     L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
     L"将执行： ", L"D:\\Work\\示例工程",
-    L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）",
+    L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）", L"工具…",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -229,7 +229,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"Add tool", L"Edit tool",
     L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
     L"Runs: ", L"D:\\Work\\sample-project",
-    L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)",
+    L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)", L"Tools...",
   },
 };
 
@@ -285,7 +285,9 @@ struct Geom {
   RECT ren{};
   RECT dot{};
   RECT folder{};
+  RECT badge{};
   bool hasFolder = false;
+  bool hasBadge = false;
   bool hasArrow = false;
   bool hasAdd = false;
   bool changed = false;
@@ -670,6 +672,29 @@ const Tool* FindTool(const std::wstring& name) {
     if (t.name == name) return &t;
   }
   return nullptr;
+}
+
+COLORREF ToolColor(const Tool* t) {
+  if (!t) return kMuted;
+  static const COLORREF palette[] = {RGB(0x0E, 0x86, 0xD4), RGB(0x6E, 0x4F, 0xCB),
+                                     RGB(0x2B, 0xA7, 0x74), RGB(0xD9, 0x7A, 0x2B),
+                                     RGB(0xC0, 0x39, 0x7B)};
+  unsigned h = 0;
+  for (wchar_t ch : t->name) h = h * 131u + static_cast<unsigned>(ch);
+  return palette[h % 5];
+}
+
+std::wstring ToolBadge(const Tool* t) {
+  if (!t) return L"";
+  const std::wstring& n = t->name;
+  if (n.find(L"2022") != std::wstring::npos) return L"VS 2022";
+  if (n.find(L"2019") != std::wstring::npos) return L"VS 2019";
+  if (n.find(L"DevEco") != std::wstring::npos) return L"DevEco";
+  if (n.find(L"Code") != std::wstring::npos) return L"Code";
+  if (n.find(L"Visual Studio") != std::wstring::npos) return L"VS";
+  std::wstring s = n;
+  if (s.size() > 6) s = s.substr(0, 6) + L"…";
+  return s;
 }
 
 int FindToolIndex(const std::wstring& name) {
@@ -1483,6 +1508,14 @@ Geom GeomOf(HDC dc, int idx) {
   gm.hasFolder = !n->folder.empty();
   int bw = S(26);
   int by = top + (rowH - bw) / 2;
+  const Tool* tool = FindTool(n->tool);
+  if (tool) {
+    int tw = TextWF(dc, g.fontSmall, ToolBadge(tool).c_str()) + S(20);
+    if (tw > S(76)) tw = S(76);
+    gm.hasBadge = true;
+    gm.badge = R(cluster - tw, top + (rowH - S(18)) / 2, tw, S(18));
+    cluster -= tw + S(4);
+  }
   if (gm.hasFolder) {
     gm.folder = R(cluster - bw, by, bw, bw);
     cluster -= bw + S(2);
@@ -2117,6 +2150,37 @@ void ShowFilterMenu() {
   }
 }
 
+void AddToolFlow();
+void EditToolFlow(int idx);
+void DeleteToolFlow(int idx);
+void ScanToolsFlow();
+
+void ShowToolManager() {
+  HMENU m = CreatePopupMenu();
+  for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+    HMENU sub = CreatePopupMenu();
+    AppendMenuW(sub, MF_STRING, static_cast<UINT_PTR>(1000 + i * 10 + 1), Tr(StrEditTool));
+    AppendMenuW(sub, MF_STRING, static_cast<UINT_PTR>(1000 + i * 10 + 2), Tr(StrDeleteTool));
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(sub),
+                g.tools[static_cast<size_t>(i)].name.c_str());
+  }
+  if (!g.tools.empty()) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING, 1, Tr(StrAddTool));
+  AppendMenuW(m, MF_STRING, 2, Tr(StrScanTools));
+  POINT p{g.lay.more.left, g.lay.more.bottom};
+  ClientToScreen(g.hwnd, &p);
+  int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, g.hwnd, nullptr);
+  DestroyMenu(m);
+  if (cmd == 1) { AddToolFlow(); return; }
+  if (cmd == 2) { ScanToolsFlow(); return; }
+  if (cmd >= 1000) {
+    int idx = (cmd - 1000) / 10;
+    int op = (cmd - 1000) % 10;
+    if (op == 1) EditToolFlow(idx);
+    else if (op == 2) DeleteToolFlow(idx);
+  }
+}
+
 void ShowMoreMenu() {
   HMENU m = CreatePopupMenu();
   AppendMenuW(m, MF_STRING, 1, Tr(StrCollapseAll));
@@ -2125,6 +2189,8 @@ void ShowMoreMenu() {
   AppendMenuW(m, MF_STRING | (g.topmost ? MF_CHECKED : 0), 3, Tr(StrPin));
   AppendMenuW(m, MF_STRING | (g.locked ? MF_CHECKED : 0), 4, Tr(StrLock));
   AppendMenuW(m, MF_STRING, 5, Tr(StrLang));
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING, 6, Tr(StrManageTools));
   HMENU fonts = CreatePopupMenu();
   AppendMenuW(fonts, MF_STRING | (g.fontPick < 0 ? MF_CHECKED : 0), 20, Tr(StrFontAuto));
   for (int i = 0; i < kFontCount; ++i) {
@@ -2151,6 +2217,7 @@ void ShowMoreMenu() {
     case 3: ToggleTopmost(); return;
     case 4: ToggleLock(); return;
     case 5: ToggleLang(); return;
+    case 6: ShowToolManager(); return;
     case 10: SetSkin(-1); return;
     case 20: SetFontPick(-1); return;
     default: break;
@@ -2514,6 +2581,19 @@ void PaintRow(HDC dc, int idx) {
     if (which == 0) DrawPlus(dc, box, pen);
     else DrawPencil(dc, box, pen);
   };
+  if (gm.hasBadge) {
+    const Tool* tl = FindTool(n->tool);
+    RoundFill(dc, gm.badge, g.brField, g.penNull, S(5));
+    int mid = (gm.badge.top + gm.badge.bottom) / 2;
+    RECT sq{gm.badge.left + S(6), mid - S(4), gm.badge.left + S(14), mid + S(4)};
+    HBRUSH br = CreateSolidBrush(ToolColor(tl));
+    Dot(dc, sq, br);
+    DeleteObject(br);
+    RECT bt = gm.badge;
+    bt.left += S(17);
+    bt.right -= S(2);
+    TextInF(dc, bt, ToolBadge(tl).c_str(), kMuted, DT_LEFT, g.fontSmall);
+  }
   if (gm.hasFolder) {
     bool on = hot && g.hot.kind == HitKind::Folder;
     if (on) RoundFill(dc, gm.folder, g.brHover, g.penNull, rad);
