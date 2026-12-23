@@ -118,6 +118,27 @@ constexpr Skin kSkins[] = {
 };
 constexpr int kSkinCount = static_cast<int>(sizeof(kSkins) / sizeof(kSkins[0]));
 
+// 可选字体。face 是 GDI 字体名，titleFace 是标题用的字重变体（留空表示同 face）。
+// 只列出本机装了的，装上新字体后会自己出现在「更多 → 字体」里。
+struct FontChoice {
+  const wchar_t* face;
+  const wchar_t* titleFace;
+  const wchar_t* nameZh;
+  const wchar_t* nameEn;
+};
+
+constexpr FontChoice kFonts[] = {
+    {L"Microsoft YaHei UI", L"", L"微软雅黑（网页默认）", L"Microsoft YaHei UI"},
+    {L"Microsoft YaHei", L"", L"微软雅黑（经典）", L"Microsoft YaHei"},
+    {L"DengXian", L"", L"等线", L"DengXian"},
+    {L"Noto Sans SC", L"Noto Sans SC Medium", L"思源黑体 Noto", L"Noto Sans SC"},
+    {L"MiSans", L"MiSans Semibold", L"MiSans 小米", L"MiSans"},
+    {L"HarmonyOS Sans SC", L"", L"鸿蒙黑体", L"HarmonyOS Sans SC"},
+    {L"PingFang SC", L"", L"苹方", L"PingFang SC"},
+    {L"Alibaba PuHuiTi 3.0", L"", L"阿里巴巴普惠体", L"Alibaba PuHuiTi 3.0"},
+};
+constexpr int kFontCount = static_cast<int>(sizeof(kFonts) / sizeof(kFonts[0]));
+
 COLORREF kBg = kPalInk.bg;
 COLORREF kCard = kPalInk.card;
 COLORREF kWhite = kPalInk.card;
@@ -155,7 +176,7 @@ enum StrId : int {
   StrToolName, StrToolExe, StrToolArgs, StrPickFolder, StrPickExe, StrOk,
   StrToolHint, StrAddToolTitle, StrEditToolTitle, StrExeFilter, StrToolNamePh,
   StrPreview, StrSampleFolder,
-  StrTheme, StrThemeAuto, StrNew, StrMore,
+  StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto,
   StrCount
 };
 
@@ -178,7 +199,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"添加工具", L"编辑工具",
     L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
     L"将执行： ", L"D:\\Work\\示例工程",
-    L"主题", L"跟随系统", L"新建", L"更多",
+    L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（网页字体栈）",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -198,7 +219,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"Add tool", L"Edit tool",
     L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
     L"Runs: ", L"D:\\Work\\sample-project",
-    L"Theme", L"Follow system", L"New", L"More",
+    L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (web stack)",
   },
 };
 
@@ -234,7 +255,7 @@ struct Row {
 };
 
 enum class HitKind : uint8_t {
-  None, Row, Title, Arrow, Status, Add, Rename, Del, Head,
+  None, Row, Title, Arrow, Status, Add, Rename, Head,
   Empty, FilterBtn, NewTheme, MoreBtn, Folder, FolderBtn, ToolBtn
 };
 
@@ -252,7 +273,6 @@ struct Geom {
   RECT count{};
   RECT add{};
   RECT ren{};
-  RECT del{};
   RECT dot{};
   RECT folder{};
   bool hasFolder = false;
@@ -332,6 +352,7 @@ struct App {
 
   Lang lang = Lang::Zh;
   int skin = -1;
+  int fontPick = -1;
   bool dark = false;
   bool topmost = false;
   bool locked = false;
@@ -419,6 +440,7 @@ bool SystemUsesDark() {
 
 const Skin& ActiveSkin();
 void SetSkin(int skin);
+void SetFontPick(int pick);
 const wchar_t* SkinName(int i);
 void ToggleTopmost();
 void ToggleLock();
@@ -849,6 +871,9 @@ bool Save() {
   t += b;
   swprintf_s(b, L"skin=%s\r\n", (g.skin >= 0 && g.skin < kSkinCount) ? kSkins[g.skin].id : L"auto");
   t += b;
+  swprintf_s(b, L"font=%s\r\n",
+             (g.fontPick >= 0 && g.fontPick < kFontCount) ? kFonts[g.fontPick].face : L"auto");
+  t += b;
   swprintf_s(b, L"topmost=%d\r\n", g.topmost ? 1 : 0);
   t += b;
   swprintf_s(b, L"locked=%d\r\n", g.locked ? 1 : 0);
@@ -980,6 +1005,12 @@ void Load() {
           if (v == kSkins[i].id) g.skin = i;
         }
       }
+      else if (key == L"font") {
+        g.fontPick = -1;
+        for (int i = 0; i < kFontCount; ++i) {
+          if (v == kFonts[i].face) g.fontPick = i;
+        }
+      }
       else if (key == L"topmost") g.topmost = (v == L"1");
       else if (key == L"locked") g.locked = (v == L"1");
       else if (key == L"startup") {
@@ -1037,15 +1068,37 @@ void Load() {
   if (!settings) commit();
 }
 
-bool FontFaceIs(HFONT font, const wchar_t* face) {
-  HDC dc = GetDC(g.hwnd);
-  if (!dc) dc = GetDC(nullptr);
-  HFONT old = static_cast<HFONT>(SelectObject(dc, font));
-  wchar_t got[80]{};
-  GetTextFaceW(dc, 80, got);
-  SelectObject(dc, old);
+int CALLBACK CountFaceProc(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM lp) {
+  *reinterpret_cast<bool*>(lp) = true;
+  return 0;
+}
+
+bool FaceInstalled(const wchar_t* face) {
+  if (!face || !*face) return false;
+  HDC dc = GetDC(g.hwnd ? g.hwnd : nullptr);
+  if (!dc) return false;
+  LOGFONTW lf{};
+  lf.lfCharSet = DEFAULT_CHARSET;
+  wcscpy_s(lf.lfFaceName, face);
+  bool found = false;
+  EnumFontFamiliesExW(dc, &lf, CountFaceProc, reinterpret_cast<LPARAM>(&found), 0);
   ReleaseDC(g.hwnd ? g.hwnd : nullptr, dc);
-  return _wcsicmp(got, face) == 0;
+  return found;
+}
+
+const wchar_t* PickedFace() {
+  if (g.fontPick >= 0 && g.fontPick < kFontCount) return kFonts[g.fontPick].face;
+  return nullptr;
+}
+
+const wchar_t* PickedTitleFace() {
+  if (g.fontPick >= 0 && g.fontPick < kFontCount) return kFonts[g.fontPick].titleFace;
+  return nullptr;
+}
+
+const wchar_t* FontName(int i) {
+  if (i < 0 || i >= kFontCount) return L"";
+  return g.lang == Lang::En ? kFonts[i].nameEn : kFonts[i].nameZh;
 }
 
 void CreateFontForDpi() {
@@ -1055,26 +1108,30 @@ void CreateFontForDpi() {
       *f = nullptr;
     }
   }
+  // 网页字体栈：先苹方 / MiSans / 鸿蒙，再落到 Windows 上最常用的微软雅黑
   const wchar_t* uiFaces[] = {
-      L"Noto Sans SC",
-      L"Source Han Sans SC",
+      L"PingFang SC",
       L"MiSans",
       L"HarmonyOS Sans SC",
+      L"Alibaba PuHuiTi 3.0",
       L"Microsoft YaHei UI",
       L"Microsoft YaHei",
-  };
-  const wchar_t* titleFaces[] = {
-      L"Noto Sans SC Medium",
-      L"MiSans Semibold",
-      L"HarmonyOS Sans SC Medium",
-      L"Source Han Sans SC Medium",
       L"Noto Sans SC",
-      L"Microsoft YaHei UI",
+      L"Source Han Sans SC",
   };
   const wchar_t* monoFaces[] = {
       L"Cascadia Mono",
       L"Consolas",
       L"Courier New",
+  };
+  std::vector<std::pair<std::wstring, bool>> known;
+  auto installed = [&](const wchar_t* face) {
+    for (const auto& k : known) {
+      if (k.first == face) return k.second;
+    }
+    bool found = FaceInstalled(face);
+    known.push_back({face, found});
+    return found;
   };
   auto make = [&](const wchar_t* const* faces, int count, int px, LONG weight) {
     LOGFONTW lf{};
@@ -1083,17 +1140,31 @@ void CreateFontForDpi() {
     lf.lfQuality = CLEARTYPE_NATURAL_QUALITY;
     lf.lfCharSet = DEFAULT_CHARSET;
     for (int i = 0; i < count; ++i) {
+      if (!faces[i] || !*faces[i]) continue;
+      if (!installed(faces[i])) continue;
       wcscpy_s(lf.lfFaceName, faces[i]);
-      HFONT font = CreateFontIndirectW(&lf);
-      if (font && FontFaceIs(font, faces[i])) return font;
-      if (font) DeleteObject(font);
+      if (HFONT font = CreateFontIndirectW(&lf)) return font;
     }
     wcscpy_s(lf.lfFaceName, L"Microsoft YaHei");
     return CreateFontIndirectW(&lf);
   };
-  g.font = make(uiFaces, 6, 13, FW_NORMAL);
-  g.fontSmall = make(uiFaces, 6, 11, FW_NORMAL);
-  g.fontTitle = make(titleFaces, 6, 15, FW_NORMAL);
+  const wchar_t* face = PickedFace();
+  if (face) {
+    const wchar_t* one[1] = {face};
+    g.font = make(one, 1, 13, FW_NORMAL);
+    g.fontSmall = make(one, 1, 11, FW_NORMAL);
+    const wchar_t* tf = PickedTitleFace();
+    if (tf && *tf) {
+      const wchar_t* t[1] = {tf};
+      g.fontTitle = make(t, 1, 15, FW_NORMAL);
+    } else {
+      g.fontTitle = make(one, 1, 15, FW_SEMIBOLD);
+    }
+  } else {
+    g.font = make(uiFaces, 8, 13, FW_NORMAL);
+    g.fontSmall = make(uiFaces, 8, 11, FW_NORMAL);
+    g.fontTitle = make(uiFaces, 8, 15, FW_SEMIBOLD);
+  }
   g.fontMono = make(monoFaces, 3, 12, FW_NORMAL);
   auto apply = [](HWND h, HFONT f) {
     if (h && f) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(f), TRUE);
@@ -1379,13 +1450,12 @@ Geom GeomOf(HDC dc, int idx) {
   }
   bool hover = g.hotRow == idx && !g.dragging;
   gm.hasAdd = hover && n->kind != Kind::Work;
-  int abw = S(22);
   if (hover) {
+    int abw = S(22);
     auto place = [&](RECT& rc) {
       rc = R(cluster - abw, by, abw, abw);
       cluster -= abw + S(1);
     };
-    place(gm.del);
     place(gm.ren);
     if (gm.hasAdd) place(gm.add);
   }
@@ -1476,7 +1546,6 @@ Hit HitTest(POINT pt) {
   }
   if (gm.hasAdd && PtInRect(&gm.add, pt)) { h.kind = HitKind::Add; return h; }
   if (gm.ren.right > gm.ren.left && PtInRect(&gm.ren, pt)) { h.kind = HitKind::Rename; return h; }
-  if (gm.del.right > gm.del.left && PtInRect(&gm.del, pt)) { h.kind = HitKind::Del; return h; }
   if (gm.hasFolder && PtInRect(&gm.folder, pt)) { h.kind = HitKind::Folder; return h; }
   if (gm.hasArrow && PtInRect(&gm.arrow, pt)) { h.kind = HitKind::Arrow; return h; }
   if (PtInRect(&gm.status, pt)) { h.kind = HitKind::Status; return h; }
@@ -2010,6 +2079,14 @@ void ShowMoreMenu() {
   AppendMenuW(m, MF_STRING | (g.topmost ? MF_CHECKED : 0), 3, Tr(StrPin));
   AppendMenuW(m, MF_STRING | (g.locked ? MF_CHECKED : 0), 4, Tr(StrLock));
   AppendMenuW(m, MF_STRING, 5, Tr(StrLang));
+  HMENU fonts = CreatePopupMenu();
+  AppendMenuW(fonts, MF_STRING | (g.fontPick < 0 ? MF_CHECKED : 0), 20, Tr(StrFontAuto));
+  for (int i = 0; i < kFontCount; ++i) {
+    if (!FaceInstalled(kFonts[i].face)) continue;
+    AppendMenuW(fonts, MF_STRING | (g.fontPick == i ? MF_CHECKED : 0),
+                static_cast<UINT_PTR>(21 + i), FontName(i));
+  }
+  AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(fonts), Tr(StrFont));
   HMENU skins = CreatePopupMenu();
   AppendMenuW(skins, MF_STRING | (g.skin < 0 ? MF_CHECKED : 0), 10, Tr(StrThemeAuto));
   for (int i = 0; i < kSkinCount; ++i) {
@@ -2029,9 +2106,14 @@ void ShowMoreMenu() {
     case 4: ToggleLock(); return;
     case 5: ToggleLang(); return;
     case 10: SetSkin(-1); return;
+    case 20: SetFontPick(-1); return;
     default: break;
   }
-  if (cmd >= 11 && cmd < 11 + kSkinCount) SetSkin(cmd - 11);
+  if (cmd >= 11 && cmd < 11 + kSkinCount) {
+    SetSkin(cmd - 11);
+    return;
+  }
+  if (cmd >= 21 && cmd < 21 + kFontCount) SetFontPick(cmd - 21);
 }
 
 void ShowContextMenu(uint32_t id, POINT screen) {
@@ -2169,7 +2251,6 @@ void UpdateTip(POINT pt) {
       case HitKind::FilterBtn: text = FilterLabel(); break;
       case HitKind::Add: text = Tr(StrAdd); break;
       case HitKind::Rename: text = Tr(StrRename); break;
-      case HitKind::Del: text = Tr(StrDelete); break;
       case HitKind::Folder:
       case HitKind::FolderBtn:
       case HitKind::ToolBtn: {
@@ -2267,15 +2348,6 @@ void DrawRun(HDC dc, RECT rc, HPEN pen) {
   const int tri[] = {6, 6, 6, 11, 10, 8, 6, 6};
   Poly(dc, pen, rc, box, 5);
   Poly(dc, pen, rc, tri, 4);
-}
-
-void DrawTrash(HDC dc, RECT rc, HPEN pen) {
-  const int lid[] = {3, 5, 13, 5};
-  const int handle[] = {6, 5, 6, 3, 10, 3, 10, 5};
-  const int body[] = {5, 6, 6, 14, 10, 14, 11, 6};
-  Poly(dc, pen, rc, lid, 2);
-  Poly(dc, pen, rc, handle, 4);
-  Poly(dc, pen, rc, body, 4);
 }
 
 void DrawSearch(HDC dc, RECT rc, HPEN pen) {
@@ -2395,8 +2467,7 @@ void PaintRow(HDC dc, int idx) {
     HPEN pen = on ? g.penText : g.penMuted;
     RECT box = IconBox(rc);
     if (which == 0) DrawPlus(dc, box, pen);
-    else if (which == 1) DrawPencil(dc, box, pen);
-    else DrawTrash(dc, box, pen);
+    else DrawPencil(dc, box, pen);
   };
   if (gm.hasFolder) {
     bool on = hot && g.hot.kind == HitKind::Folder;
@@ -2406,7 +2477,6 @@ void PaintRow(HDC dc, int idx) {
   }
   if (gm.hasAdd) ibtn(gm.add, HitKind::Add, 0);
   if (gm.ren.right > gm.ren.left) ibtn(gm.ren, HitKind::Rename, 1);
-  if (gm.del.right > gm.del.left) ibtn(gm.del, HitKind::Del, 2);
   if (gm.changed) Dot(dc, gm.dot, g.brChange);
 }
 
@@ -3225,7 +3295,6 @@ void OnClick(Hit h, POINT pt) {
       return;
     }
     case HitKind::Rename: BeginRename(h.id); return;
-    case HitKind::Del: DeleteId(h.id); return;
     case HitKind::Title:
     case HitKind::Row:
       SelectNode(h.id, true);
@@ -3449,7 +3518,9 @@ void ApplyWindowChrome() {
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
-void SkinNativeControls() {  const wchar_t* theme = g.dark ? L"DarkMode_Explorer" : L"";
+void SkinNativeControls()
+{
+  const wchar_t* theme = g.dark ? L"DarkMode_Explorer" : L"";
   for (HWND h : {g.search, g.titleEd, g.folderEd, g.bodyEd}) {
     if (!h) continue;
     SetWindowTheme(h, theme, theme);
@@ -3470,6 +3541,18 @@ void SetSkin(int skin) {
   ApplyWindowChrome();
   Save();
   Relayout();
+  InvalidateAll();
+}
+
+void SetFontPick(int pick) {
+  if (pick == g.fontPick) return;
+  g.fontPick = pick;
+  CreateFontForDpi();
+  Save();
+  Relayout();
+  for (HWND h : {g.search, g.titleEd, g.folderEd, g.bodyEd}) {
+    if (h) InvalidateRect(h, nullptr, TRUE);
+  }
   InvalidateAll();
 }
 
@@ -3680,7 +3763,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         const wchar_t* cur = IDC_ARROW;
         if (h.kind == HitKind::NewTheme || h.kind == HitKind::MoreBtn ||
             h.kind == HitKind::FilterBtn || h.kind == HitKind::Empty || h.kind == HitKind::Add ||
-            h.kind == HitKind::Rename || h.kind == HitKind::Del || h.kind == HitKind::Status ||
+            h.kind == HitKind::Rename || h.kind == HitKind::Status ||
             h.kind == HitKind::Folder || h.kind == HitKind::FolderBtn ||
             h.kind == HitKind::ToolBtn ||
             h.kind == HitKind::Arrow || h.kind == HitKind::Head) {
@@ -3765,7 +3848,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       Hit h = HitTest(pt);
       if (h.kind == HitKind::Row || h.kind == HitKind::Title || h.kind == HitKind::Status ||
           h.kind == HitKind::Arrow || h.kind == HitKind::Add || h.kind == HitKind::Rename ||
-          h.kind == HitKind::Folder || h.kind == HitKind::Del) {
+          h.kind == HitKind::Folder) {
         if (g.sel != h.id) SelectNode(h.id, false);
         POINT sp = pt;
         ClientToScreen(hwnd, &sp);
