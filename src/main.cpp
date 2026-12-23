@@ -3630,10 +3630,33 @@ void RemoveTrayIcon(HWND hwnd) {
   g.trayOn = false;
 }
 
+// 窗口跑到屏幕外或尺寸异常时拉回工作区中央，避免「程序没在运行」的误会
+void BringBackOnScreen(HWND h) {
+  if (!h) return;
+  RECT r{};
+  if (!GetWindowRect(h, &r)) return;
+  int w = r.right - r.left;
+  int hh = r.bottom - r.top;
+  RECT wa{};
+  if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) return;
+  bool bad = w < 200 || hh < 200 || r.left <= -30000 || r.top <= -30000 ||
+             r.right <= wa.left || r.bottom <= wa.top || r.left >= wa.right || r.top >= wa.bottom;
+  if (bad) {
+    int nw = w < 200 ? S(357) : w;
+    int nh = hh < 200 ? (wa.bottom - wa.top - S(80)) : hh;
+    SetWindowPos(h, HWND_TOP, wa.left + (wa.right - wa.left - nw) / 2,
+                 wa.top + S(20), nw, nh, SWP_SHOWWINDOW);
+    return;
+  }
+  if (r.left < wa.left) SetWindowPos(h, nullptr, wa.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+  if (r.top < wa.top) SetWindowPos(h, nullptr, r.left, wa.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+}
+
 void ShowMain() {
   if (!g.hwnd) return;
   if (IsIconic(g.hwnd)) ShowWindow(g.hwnd, SW_RESTORE);
   ShowWindow(g.hwnd, SW_SHOW);
+  BringBackOnScreen(g.hwnd);
   SetForegroundWindow(g.hwnd);
 }
 
@@ -4110,6 +4133,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (existing) {
       ShowWindow(existing, SW_SHOW);
       if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+      BringBackOnScreen(existing);
       DWORD tid = GetWindowThreadProcessId(existing, nullptr);
       AttachThreadInput(GetCurrentThreadId(), tid, TRUE);
       SetForegroundWindow(existing);
