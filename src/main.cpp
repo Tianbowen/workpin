@@ -34,6 +34,8 @@ namespace {
 struct Palette {
   COLORREF bg;
   COLORREF card;
+  COLORREF field;
+  COLORREF scroll;
   COLORREF text;
   COLORREF muted;
   COLORREF line;
@@ -64,6 +66,8 @@ struct Skin {
 constexpr Palette kPalInk{
     .bg = RGB(0xFA, 0xFA, 0xFA),
     .card = RGB(0xFF, 0xFF, 0xFF),
+    .field = RGB(0xF5, 0xF6, 0xF8),
+    .scroll = RGB(0xC4, 0xC8, 0xD0),
     .text = RGB(0x0E, 0x11, 0x16),
     .muted = RGB(0x66, 0x70, 0x85),
     .line = RGB(0xE5, 0xE7, 0xEB),
@@ -81,6 +85,8 @@ constexpr Palette kPalInk{
 constexpr Palette kPalGraphite{
     .bg = RGB(0x0D, 0x0E, 0x11),
     .card = RGB(0x16, 0x18, 0x1D),
+    .field = RGB(0x10, 0x12, 0x16),
+    .scroll = RGB(0x3B, 0x40, 0x49),
     .text = RGB(0xE7, 0xE9, 0xEC),
     .muted = RGB(0x8B, 0x93, 0xA1),
     .line = RGB(0x23, 0x26, 0x2D),
@@ -98,6 +104,8 @@ constexpr Palette kPalGraphite{
 constexpr Palette kPalMidnight{
     .bg = RGB(0x0B, 0x0F, 0x14),
     .card = RGB(0x12, 0x18, 0x1F),
+    .field = RGB(0x0E, 0x13, 0x19),
+    .scroll = RGB(0x39, 0x40, 0x4A),
     .text = RGB(0xE6, 0xED, 0xF3),
     .muted = RGB(0x7D, 0x85, 0x90),
     .line = RGB(0x21, 0x26, 0x2D),
@@ -128,9 +136,9 @@ struct FontChoice {
 };
 
 constexpr FontChoice kFonts[] = {
+    {L"DengXian", L"", L"等线 DengXian", L"DengXian"},
     {L"Microsoft YaHei UI", L"", L"微软雅黑（网页默认）", L"Microsoft YaHei UI"},
     {L"Microsoft YaHei", L"", L"微软雅黑（经典）", L"Microsoft YaHei"},
-    {L"DengXian", L"", L"等线", L"DengXian"},
     {L"Noto Sans SC", L"Noto Sans SC Medium", L"思源黑体 Noto", L"Noto Sans SC"},
     {L"MiSans", L"MiSans Semibold", L"MiSans 小米", L"MiSans"},
     {L"HarmonyOS Sans SC", L"", L"鸿蒙黑体", L"HarmonyOS Sans SC"},
@@ -141,6 +149,8 @@ constexpr int kFontCount = static_cast<int>(sizeof(kFonts) / sizeof(kFonts[0]));
 
 COLORREF kBg = kPalInk.bg;
 COLORREF kCard = kPalInk.card;
+COLORREF kField = kPalInk.field;
+COLORREF kScroll = kPalInk.scroll;
 COLORREF kWhite = kPalInk.card;
 COLORREF kText = kPalInk.text;
 COLORREF kMuted = kPalInk.muted;
@@ -199,7 +209,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"添加工具", L"编辑工具",
     L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
     L"将执行： ", L"D:\\Work\\示例工程",
-    L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（网页字体栈）",
+    L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -219,7 +229,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"Add tool", L"Edit tool",
     L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
     L"Runs: ", L"D:\\Work\\sample-project",
-    L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (web stack)",
+    L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)",
   },
 };
 
@@ -255,7 +265,7 @@ struct Row {
 };
 
 enum class HitKind : uint8_t {
-  None, Row, Title, Arrow, Status, Add, Rename, Head,
+  None, Row, Title, Arrow, Status, Add, Rename, Head, ScrollThumb, ScrollTrack,
   Empty, FilterBtn, NewTheme, MoreBtn, Folder, FolderBtn, ToolBtn
 };
 
@@ -288,6 +298,7 @@ struct Layout {
   RECT search{};
   RECT filter{};
   RECT emptyBtn{};
+  RECT detailCard{};
   RECT titleLbl{};
   RECT titleEd{};
   RECT folderLbl{};
@@ -318,7 +329,6 @@ struct App {
   HWND folderEd = nullptr;
   HWND bodyEd = nullptr;
   HWND renameEd = nullptr;
-  HWND scroll = nullptr;
   HWND tip = nullptr;
   bool tipOn = false;
   HFONT font = nullptr;
@@ -336,6 +346,8 @@ struct App {
   HBRUSH brDone = nullptr;
   HBRUSH brChange = nullptr;
   HBRUSH brAccent = nullptr;
+  HBRUSH brField = nullptr;
+  HBRUSH brScroll = nullptr;
   HPEN penLine = nullptr;
   HPEN penAccent = nullptr;
   HPEN penNull = nullptr;
@@ -384,6 +396,9 @@ struct App {
   bool inRename = false;
   bool renameCancel = false;
   uint32_t renameId = 0;
+
+  bool sbDrag = false;
+  int sbGrab = 0;
 
   bool dragging = false;
   bool dragMoved = false;
@@ -452,6 +467,8 @@ void ApplyPalette() {
   const Palette& p = s.pal;
   kBg = p.bg;
   kCard = p.card;
+  kField = p.field;
+  kScroll = p.scroll;
   kWhite = p.card;
   kText = p.text;
   kMuted = p.muted;
@@ -1108,15 +1125,15 @@ void CreateFontForDpi() {
       *f = nullptr;
     }
   }
-  // 网页字体栈：先苹方 / MiSans / 鸿蒙，再落到 Windows 上最常用的微软雅黑
   const wchar_t* uiFaces[] = {
-      L"PingFang SC",
-      L"MiSans",
-      L"HarmonyOS Sans SC",
-      L"Alibaba PuHuiTi 3.0",
+      L"DengXian",
       L"Microsoft YaHei UI",
       L"Microsoft YaHei",
       L"Noto Sans SC",
+      L"MiSans",
+      L"HarmonyOS Sans SC",
+      L"PingFang SC",
+      L"Alibaba PuHuiTi 3.0",
       L"Source Han Sans SC",
   };
   const wchar_t* monoFaces[] = {
@@ -1151,19 +1168,19 @@ void CreateFontForDpi() {
   const wchar_t* face = PickedFace();
   if (face) {
     const wchar_t* one[1] = {face};
-    g.font = make(one, 1, 13, FW_NORMAL);
-    g.fontSmall = make(one, 1, 11, FW_NORMAL);
+    g.font = make(one, 1, 14, FW_NORMAL);
+    g.fontSmall = make(one, 1, 12, FW_NORMAL);
     const wchar_t* tf = PickedTitleFace();
     if (tf && *tf) {
       const wchar_t* t[1] = {tf};
-      g.fontTitle = make(t, 1, 15, FW_NORMAL);
+      g.fontTitle = make(t, 1, 16, FW_NORMAL);
     } else {
-      g.fontTitle = make(one, 1, 15, FW_SEMIBOLD);
+      g.fontTitle = make(one, 1, 16, FW_SEMIBOLD);
     }
   } else {
-    g.font = make(uiFaces, 8, 13, FW_NORMAL);
-    g.fontSmall = make(uiFaces, 8, 11, FW_NORMAL);
-    g.fontTitle = make(uiFaces, 8, 15, FW_SEMIBOLD);
+    g.font = make(uiFaces, 9, 14, FW_NORMAL);
+    g.fontSmall = make(uiFaces, 9, 12, FW_NORMAL);
+    g.fontTitle = make(uiFaces, 9, 16, FW_SEMIBOLD);
   }
   g.fontMono = make(monoFaces, 3, 12, FW_NORMAL);
   auto apply = [](HWND h, HFONT f) {
@@ -1178,7 +1195,8 @@ void CreateFontForDpi() {
 
 void CreateBrushes() {
   for (HBRUSH* b : {&g.brBg, &g.brWhite, &g.brSel, &g.brHover, &g.brLine, &g.brMuted,
-                    &g.brDoing, &g.brPaused, &g.brDone, &g.brChange, &g.brAccent}) {
+                    &g.brDoing, &g.brPaused, &g.brDone, &g.brChange, &g.brAccent, &g.brField,
+                    &g.brScroll}) {
     if (*b) {
       DeleteObject(*b);
       *b = nullptr;
@@ -1201,6 +1219,8 @@ void CreateBrushes() {
   g.brDone = CreateSolidBrush(kDone);
   g.brChange = CreateSolidBrush(kChange);
   g.brAccent = CreateSolidBrush(kAccent);
+  g.brField = CreateSolidBrush(kField);
+  g.brScroll = CreateSolidBrush(kScroll);
   g.penLine = CreatePen(PS_SOLID, 1, kLine);
   g.penAccent = CreatePen(PS_SOLID, 2, kAccent);
   g.penNull = static_cast<HPEN>(GetStockObject(NULL_PEN));
@@ -1257,7 +1277,7 @@ void CalcLayout() {
   g.lay.search = R(pad, y2, sw, ctrl);
   g.lay.treeTop = y2 + ctrl + S(10);
 
-  int detailH = S(252);
+  int detailH = S(268);
   int minTree = S(72);
   if (H - g.lay.treeTop - detailH < minTree) {
     detailH = Max(S(210), H - g.lay.treeTop - minTree);
@@ -1267,28 +1287,32 @@ void CalcLayout() {
   int treeH = Max(1, g.lay.treeBot - g.lay.treeTop);
   int content = static_cast<int>(g.rows.size()) * RowH();
   g.lay.needSb = content > treeH;
-  int sb = S(14);
-  g.lay.treeRight = W - (g.lay.needSb ? sb : 0);
-  g.lay.scroll = R(g.lay.treeRight, g.lay.treeTop, g.lay.needSb ? sb : 0, treeH);
+  int sbW = S(12);
+  g.lay.treeRight = W - (g.lay.needSb ? sbW : 0);
+  g.lay.scroll = R(W - sbW, g.lay.treeTop, sbW, treeH);
 
-  int x = pad;
-  int y = g.lay.detailTop + S(12);
-  int innerW = Max(S(40), W - pad * 2);
-  g.lay.titleLbl = R(x, y, innerW, S(15));
-  y += S(15);
+  const int cardInset = S(10);
+  g.lay.detailCard = R(cardInset, g.lay.detailTop + S(10), W - cardInset * 2,
+                       Max(S(120), H - g.lay.detailTop - S(20)));
+  const int cpad = S(14);
+  int x = g.lay.detailCard.left + cpad;
+  int innerW = Max(S(40), g.lay.detailCard.right - cpad - x);
+  int y = g.lay.detailCard.top + S(13);
+  g.lay.titleLbl = R(x, y, innerW, S(14));
+  y += S(16);
   g.lay.titleEd = R(x, y, innerW, ctrl);
-  y += ctrl + S(12);
-  g.lay.folderLbl = R(x, y, innerW, S(15));
-  y += S(15);
+  y += ctrl + S(14);
+  g.lay.folderLbl = R(x, y, innerW, S(14));
+  y += S(16);
   int gap = S(6);
   int sq = S(30);
   g.lay.folderEd = R(x, y, Max(S(40), innerW - sq * 2 - gap * 2), ctrl);
   g.lay.toolBtn = R(g.lay.folderEd.right + gap, y + (ctrl - sq) / 2, sq, sq);
   g.lay.folderBtn = R(g.lay.toolBtn.right + gap, y + (ctrl - sq) / 2, sq, sq);
-  y += ctrl + S(12);
-  g.lay.bodyLbl = R(x, y, innerW, S(15));
+  y += ctrl + S(14);
+  g.lay.bodyLbl = R(x, y, innerW, S(14));
   y += S(17);
-  g.lay.bodyEd = R(x, y, innerW, Max(RowH(), H - S(12) - y));
+  g.lay.bodyEd = R(x, y, innerW, Max(RowH(), g.lay.detailCard.bottom - S(13) - y));
 
   int ew = TextW(dc, Tr(StrAddTheme)) + S(52);
   int eh = S(34);
@@ -1308,18 +1332,42 @@ void ClampScroll() {
   if (g.scrollY > maxY) g.scrollY = maxY;
 }
 
-void SyncScrollBar() {
-  if (!g.scroll) return;
-  int content = static_cast<int>(g.rows.size()) * RowH();
-  int view = Max(1, g.lay.treeBot - g.lay.treeTop);
-  SCROLLINFO si{};
-  si.cbSize = sizeof(si);
-  si.fMask = SIF_PAGE | SIF_POS | SIF_RANGE;
-  si.nMin = 0;
-  si.nMax = Max(0, content - 1);
-  si.nPage = static_cast<UINT>(view);
-  si.nPos = g.scrollY;
-  SetScrollInfo(g.scroll, SB_CTL, &si, TRUE);
+void InvalidateAll();
+
+int TreeViewH() { return Max(1, g.lay.treeBot - g.lay.treeTop); }
+
+int TreeContentH() { return static_cast<int>(g.rows.size()) * RowH(); }
+
+int ScrollThumbH() {
+  int view = TreeViewH();
+  int content = TreeContentH();
+  if (content <= view) return 0;
+  return Max(S(32), MulDiv(view, view, content));
+}
+
+int ScrollThumbTop() {
+  int view = TreeViewH();
+  int content = TreeContentH();
+  int th = ScrollThumbH();
+  if (th <= 0) return g.lay.treeTop;
+  int trackTop = g.lay.treeTop + S(4);
+  int trackH = Max(1, view - S(8));
+  int maxScroll = Max(1, content - view);
+  return trackTop + MulDiv(g.scrollY, trackH - th, maxScroll);
+}
+
+void ScrollToThumbY(int y) {
+  int view = TreeViewH();
+  int content = TreeContentH();
+  int th = ScrollThumbH();
+  if (th <= 0) return;
+  int trackTop = g.lay.treeTop + S(4);
+  int trackH = Max(1, view - S(8));
+  int maxScroll = Max(1, content - view);
+  int rel = y - g.sbGrab - trackTop;
+  g.scrollY = MulDiv(rel, maxScroll, Max(1, trackH - th));
+  ClampScroll();
+  InvalidateAll();
 }
 
 Geom GeomOf(HDC dc, int idx);
@@ -1338,14 +1386,6 @@ void PlaceChildren() {
   MoveWindow(g.search, s.left + insetL, s.top + insetV,
              Max(1, s.right - s.left - insetL - insetR),
              Max(1, s.bottom - s.top - insetV * 2), TRUE);
-  if (g.lay.needSb) {
-    ShowWindow(g.scroll, SW_SHOW);
-    RECT sb = g.lay.scroll;
-    MoveWindow(g.scroll, sb.left, sb.top, Max(1, sb.right - sb.left),
-               Max(1, sb.bottom - sb.top), TRUE);
-  } else {
-    ShowWindow(g.scroll, SW_HIDE);
-  }
   bool show = g.sel != 0 && Find(g.sel) != nullptr;
   ShowWindow(g.titleEd, show ? SW_SHOW : SW_HIDE);
   ShowWindow(g.folderEd, show ? SW_SHOW : SW_HIDE);
@@ -1362,7 +1402,6 @@ void PlaceChildren() {
     MoveWindow(g.bodyEd, b.left + px, b.top + py, Max(1, b.right - b.left - px * 2),
                Max(1, b.bottom - b.top - py * 2), TRUE);
   }
-  SyncScrollBar();
   PlaceRename();
 }
 
@@ -1514,6 +1553,13 @@ int RowIndexAt(POINT pt) {
 
 Hit HitTest(POINT pt) {
   Hit h{};
+  if (g.lay.needSb && PtInRect(&g.lay.scroll, pt)) {
+    int th = ScrollThumbH();
+    int top = ScrollThumbTop();
+    h.kind = (th > 0 && pt.y >= top && pt.y < top + th) ? HitKind::ScrollThumb
+                                                       : HitKind::ScrollTrack;
+    return h;
+  }
   if (g.lay.folderBtn.bottom > g.lay.folderBtn.top && PtInRect(&g.lay.folderBtn, pt) &&
       g.sel && Find(g.sel)) {
     h.kind = HitKind::FolderBtn;
@@ -2174,8 +2220,7 @@ void MoveCursor(int dir) {
     if (y < g.scrollY) g.scrollY = y;
     else if (y + rowH > g.scrollY + view) g.scrollY = y + rowH - view;
     ClampScroll();
-    SyncScrollBar();
-    InvalidateAll();
+      InvalidateAll();
   }
 }
 
@@ -2569,27 +2614,40 @@ void PaintAll(HDC dc, const RECT& client) {
   }
   SelectClipRgn(dc, nullptr);
 
+  if (g.lay.needSb) {
+    int th = ScrollThumbH();
+    if (th > 0) {
+      int top = ScrollThumbTop();
+      RECT tb{g.lay.scroll.left + S(3), top, g.lay.scroll.left + S(9), top + th};
+      RoundFill(dc, tb, g.brScroll, g.penNull, S(3));
+    }
+  }
+
+  const int cardRad = rad + S(2);
+  RoundFill(dc, g.lay.detailCard, g.brWhite, g.penLine, cardRad);
   TextInF(dc, g.lay.titleLbl, Tr(StrTitle), kMuted, DT_LEFT, g.fontSmall);
+  TextInF(dc, g.lay.folderLbl, Tr(StrFolder), kMuted, DT_LEFT, g.fontSmall);
   TextInF(dc, g.lay.bodyLbl, Tr(StrBody), kMuted, DT_LEFT, g.fontSmall);
+
+  HWND focus = GetFocus();
+  bool tFocus = focus && focus == g.titleEd;
+  bool fFocus = focus && focus == g.folderEd;
+  bool bFocus = focus && focus == g.bodyEd;
+  RoundFill(dc, g.lay.titleEd, g.brField, tFocus ? g.penAccent : g.penLine, rad);
+  RoundFill(dc, g.lay.folderEd, g.brField, fFocus ? g.penAccent : g.penLine, rad);
+  RoundFill(dc, g.lay.bodyEd, g.brField, bFocus ? g.penAccent : g.penLine, rad);
+
   if (!Find(g.sel)) {
     RECT hint = g.lay.titleEd;
-    hint.bottom = g.lay.bodyEd.bottom;
+    hint.left += S(9);
     TextIn(dc, hint, Tr(StrSelect), kMuted, DT_LEFT);
   } else {
-    TextInF(dc, g.lay.folderLbl, Tr(StrFolder), kMuted, DT_LEFT, g.fontSmall);
-    HWND focus = GetFocus();
-    bool tFocus = focus && focus == g.titleEd;
-    bool fFocus = focus && focus == g.folderEd;
-    bool bFocus = focus && focus == g.bodyEd;
-    RoundFill(dc, g.lay.titleEd, g.brWhite, tFocus ? g.penAccent : g.penLine, rad);
-    RoundFill(dc, g.lay.folderEd, g.brWhite, fFocus ? g.penAccent : g.penLine, rad);
     bool folderHot = g.hot.kind == HitKind::FolderBtn;
     if (folderHot) RoundFill(dc, g.lay.folderBtn, g.brHover, g.penNull, btnRad);
     DrawFolder(dc, IconBox(g.lay.folderBtn), g.penOn);
     bool toolHot = g.hot.kind == HitKind::ToolBtn;
     if (toolHot) RoundFill(dc, g.lay.toolBtn, g.brHover, g.penNull, btnRad);
     DrawRun(dc, IconBox(g.lay.toolBtn), toolHot ? g.penText : g.penMuted);
-    RoundFill(dc, g.lay.bodyEd, g.brWhite, bFocus ? g.penAccent : g.penLine, rad);
   }
 }
 
@@ -3071,8 +3129,8 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_CTLCOLOREDIT: {
       SetTextColor(reinterpret_cast<HDC>(w), kText);
-      SetBkColor(reinterpret_cast<HDC>(w), kWhite);
-      return reinterpret_cast<LRESULT>(g.brWhite);
+      SetBkColor(reinterpret_cast<HDC>(w), kField);
+      return reinterpret_cast<LRESULT>(g.brField);
     }
     default: break;
   }
@@ -3264,6 +3322,18 @@ void ShowToolMenu() {
 
 void OnClick(Hit h, POINT pt) {
   switch (h.kind) {
+    case HitKind::ScrollThumb:
+      g.sbDrag = true;
+      g.sbGrab = pt.y - ScrollThumbTop();
+      SetCapture(g.hwnd);
+      return;
+    case HitKind::ScrollTrack: {
+      int dir = (pt.y < ScrollThumbTop()) ? -1 : 1;
+      g.scrollY += dir * Max(RowH(), TreeViewH() * 4 / 5);
+      ClampScroll();
+      InvalidateAll();
+      return;
+    }
     case HitKind::MoreBtn: ShowMoreMenu(); return;
     case HitKind::FilterBtn: ShowFilterMenu(); return;
     case HitKind::Empty:
@@ -3526,10 +3596,6 @@ void SkinNativeControls()
     SetWindowTheme(h, theme, theme);
     InvalidateRect(h, nullptr, TRUE);
   }
-  if (g.scroll) {
-    SetWindowTheme(g.scroll, theme, theme);
-    InvalidateRect(g.scroll, nullptr, TRUE);
-  }
 }
 
 void SetSkin(int skin) {
@@ -3610,8 +3676,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       g.bodyEd = CreateWindowExW(0, L"EDIT", L"",
                                  WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_TABSTOP,
                                  0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(102), g.inst, nullptr);
-      g.scroll = CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | SBS_VERT,
-                                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(104), g.inst, nullptr);
       for (HWND h : {g.search, g.titleEd, g.folderEd, g.bodyEd}) {
         SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
         SetWindowTheme(h, L"", L"");
@@ -3736,8 +3800,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_CTLCOLOREDIT: {
       SetTextColor(reinterpret_cast<HDC>(wParam), kText);
-      SetBkColor(reinterpret_cast<HDC>(wParam), kWhite);
-      return reinterpret_cast<LRESULT>(g.brWhite);
+      SetBkColor(reinterpret_cast<HDC>(wParam), kField);
+      return reinterpret_cast<LRESULT>(g.brField);
     }
     case WM_COMMAND: {
       HWND from = reinterpret_cast<HWND>(lParam);
@@ -3776,6 +3840,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_MOUSEMOVE: {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+      if (g.sbDrag) {
+        ScrollToThumbY(pt.y);
+        return 0;
+      }
       if (g.dragging) {
         if (!g.dragMoved) {
           if (std::abs(pt.x - g.dragPt.x) + std::abs(pt.y - g.dragPt.y) > 4) g.dragMoved = true;
@@ -3825,6 +3893,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       return 0;
     }
     case WM_LBUTTONUP:
+      if (g.sbDrag) {
+        g.sbDrag = false;
+        if (GetCapture() == hwnd) ReleaseCapture();
+        InvalidateAll();
+        return 0;
+      }
       if (g.dragging) {
         bool moved = g.dragMoved;
         g.dragging = false;
@@ -3863,37 +3937,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         int delta = GET_WHEEL_DELTA_WPARAM(wParam);
         g.scrollY -= (delta / WHEEL_DELTA) * RowH() * 3;
         ClampScroll();
-        SyncScrollBar();
-        PlaceRename();
+              PlaceRename();
         InvalidateAll();
         return 0;
       }
       break;
-    }
-    case WM_VSCROLL: {
-      SCROLLINFO si{};
-      si.cbSize = sizeof(si);
-      si.fMask = SIF_ALL;
-      GetScrollInfo(g.scroll, SB_CTL, &si);
-      int pos = si.nPos;
-      int line = RowH();
-      switch (LOWORD(wParam)) {
-        case SB_LINEUP: pos -= line; break;
-        case SB_LINEDOWN: pos += line; break;
-        case SB_PAGEUP: pos -= static_cast<int>(si.nPage); break;
-        case SB_PAGEDOWN: pos += static_cast<int>(si.nPage); break;
-        case SB_THUMBTRACK:
-        case SB_THUMBPOSITION: pos = si.nTrackPos; break;
-        case SB_TOP: pos = 0; break;
-        case SB_BOTTOM: pos = si.nMax; break;
-        default: break;
-      }
-      g.scrollY = pos;
-      ClampScroll();
-      SyncScrollBar();
-      PlaceRename();
-      InvalidateAll();
-      return 0;
     }
     case WM_KEYDOWN:
       if (g.renameEd || FocusInEdit()) break;
@@ -4035,7 +4083,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                               x, y, w, h, nullptr, nullptr, inst, nullptr);
   if (!hwnd) return 1;
   ScrollToFirstDoing();
-  SyncScrollBar();
   ShowWindow(hwnd, SW_SHOW);
   UpdateWindow(hwnd);
   g.ready = true;
