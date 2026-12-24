@@ -2358,7 +2358,24 @@ LRESULT CALLBACK ToolListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_PAINT: {
       PAINTSTRUCT ps{};
       HDC dc = BeginPaint(h, &ps);
-      if (st) ToolListPaint(st, dc);
+      RECT c{};
+      GetClientRect(h, &c);
+      int w = Max(1, c.right);
+      int hh = Max(1, c.bottom);
+      static HDC mem = nullptr;
+      static HBITMAP bmp = nullptr;
+      static int mw = 0, mh = 0;
+      if (!mem) mem = CreateCompatibleDC(dc);
+      if (!bmp || mw != w || mh != hh) {
+        if (bmp) DeleteObject(bmp);
+        bmp = CreateCompatibleBitmap(dc, w, hh);
+        mw = w;
+        mh = hh;
+      }
+      HGDIOBJ old = SelectObject(mem, bmp);
+      if (st) ToolListPaint(st, mem);
+      BitBlt(dc, 0, 0, w, hh, mem, 0, 0, SRCCOPY);
+      SelectObject(mem, old);
       EndPaint(h, &ps);
       return 0;
     }
