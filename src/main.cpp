@@ -3447,7 +3447,7 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       };
       auto button = [&](int id, const wchar_t* text, int x) {
         HWND b = CreateWindowExW(0, L"BUTTON", text,
-                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, x, y - S(1), bw,
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, x, y - S(1), bw,
                                  bh, h, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g.inst, nullptr);
         SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
         ThemeControl(b);
@@ -3484,11 +3484,11 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
       int by = c.bottom - bh - S(12);
       HWND ok = CreateWindowExW(0, L"BUTTON", Tr(StrOk),
-                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                 c.right - S(14) - bw, by, bw, bh, h,
                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(1)), g.inst, nullptr);
       HWND cancel = CreateWindowExW(0, L"BUTTON", Tr(StrCancel),
-                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                     c.right - S(14) - bw - S(8) - bw, by, bw, bh, h,
                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(2)), g.inst, nullptr);
       SendMessageW(ok, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
@@ -3571,6 +3571,19 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
       return 0;
     }
+    case WM_DRAWITEM: {
+      auto* di = reinterpret_cast<DRAWITEMSTRUCT*>(l);
+      if (!di) break;
+      bool primary = di->CtlID == 1;
+      bool pressed = (di->itemState & ODS_SELECTED) != 0;
+      HBRUSH fill = primary ? g.brAccent : (pressed ? g.brHover : g.brWhite);
+      HPEN pen = primary ? g.penNull : g.penLine;
+      RoundFill(di->hDC, di->rcItem, fill, pen, S(8));
+      wchar_t txt[64]{};
+      GetWindowTextW(di->hwndItem, txt, 64);
+      TextIn(di->hDC, di->rcItem, txt, primary ? kOnAccent : kText, DT_CENTER);
+      return TRUE;
+    }
     case WM_CLOSE:
       if (st) st->alive = false;
       DestroyWindow(h);
@@ -3582,7 +3595,7 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 1;
     }
     case WM_CTLCOLORSTATIC: {
-      SetTextColor(reinterpret_cast<HDC>(w), kText);
+      SetTextColor(reinterpret_cast<HDC>(w), kMuted);
       SetBkColor(reinterpret_cast<HDC>(w), kBg);
       return reinterpret_cast<LRESULT>(g.brBg);
     }
