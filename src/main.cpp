@@ -31,6 +31,11 @@
 
 namespace {
 
+// 绘制基础函数前置声明：工具窗口等早于绘制区定义的代码也要用
+void RoundFill(HDC dc, RECT rc, HBRUSH fill, HPEN pen, int rad);
+void TextIn(HDC dc, RECT rc, const wchar_t* s, COLORREF c, UINT fmt);
+void TextInF(HDC dc, RECT rc, const wchar_t* s, COLORREF c, UINT fmt, HFONT f);
+int TextWF(HDC dc, HFONT f, const wchar_t* s);
 struct Palette {
   COLORREF bg;
   COLORREF card;
@@ -430,6 +435,7 @@ ModalState* gModal = nullptr;
 
 int S(int px) { return MulDiv(px, g.dpi, 96); }
 int Max(int a, int b) { return a > b ? a : b; }
+int Min(int a, int b) { return a < b ? a : b; }
 
 RECT R(int x, int y, int w, int h) {
   RECT r{x, y, x + w, y + h};
@@ -2223,36 +2229,120 @@ void SetToolColorFlow(int idx) {
 
 struct ToolListModal {
   HWND hwnd = nullptr;
-  HWND list = nullptr;
   bool alive = false;
+  int sel = 0;
+  int hotRow = -1;
+  int hotBtn = -1;
+  bool tracking = false;
 };
 
-void ToolListFill(ToolListModal* st) {
-  if (!st || !st->list) return;
-  SendMessageW(st->list, LB_RESETCONTENT, 0, 0);
-  for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
-    const Tool& t = g.tools[static_cast<size_t>(i)];
-    std::wstring line = ToolBadge(&t) + L"    " + t.name + L"    " + t.exe;
-    SendMessageW(st->list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
-  }
-  int sel = static_cast<int>(SendMessageW(st->list, LB_GETCURSEL, 0, 0));
-  if (sel < 0 && !g.tools.empty()) SendMessageW(st->list, LB_SETCURSEL, 0, 0);
-}
+struct ToolListGeom {
+  RECT card{};
+  RECT row[32]{};
+  int rowCount = 0;
+  RECT btn[8]{};
+};
 
-int ToolListSel(ToolListModal* st) {
-  if (!st || !st->list) return -1;
-  return static_cast<int>(SendMessageW(st->list, LB_GETCURSEL, 0, 0));
+ToolListGeom ToolListLayout(HWND h) {
+  ToolListGeom gl{};
+  RECT c{};
+  GetClientRect(h, &c);
+  const int pad = S(14);
+  const int bh = S(30);
+  const int bw = S(62);
+  const int gap = S(6);
+  int by = c.bottom - pad - bh;
+  int x = pad;
+  for (int i = 0; i < 8; ++i) {
+    gl.btn[i] = R(x, by, bw, bh);
+    x += bw + gap;
+  }
+  gl.card = R(pad, pad, Max(S(80), c.right - pad * 2), Max(S(60), by - S(12) - pad));
+  int y = gl.card.top + S(6);
+  int n = static_cast<int>(g.tools.size());
+  if (n > 32) n = 32;
+  for (int i = 0; i < n; ++i) {
+    gl.row[i] = R(gl.card.left + S(6), y, gl.card.right - gl.card.left - S(12), S(40));
+    y += S(40);
+  }
+  gl.rowCount = n;
+  return gl;
 }
 
 void ToolListMove(ToolListModal* st, int delta) {
-  int sel = ToolListSel(st);
   int n = static_cast<int>(g.tools.size());
-  int dst = sel + delta;
-  if (sel < 0 || dst < 0 || dst >= n) return;
-  std::swap(g.tools[static_cast<size_t>(sel)], g.tools[static_cast<size_t>(dst)]);
+  int dst = st->sel + delta;
+  if (st->sel < 0 || st->sel >= n || dst < 0 || dst >= n) return;
+  std::swap(g.tools[static_cast<size_t>(st->sel)], g.tools[static_cast<size_t>(dst)]);
+  st->sel = dst;
   Save();
-  ToolListFill(st);
-  SendMessageW(st->list, LB_SETCURSEL, dst, 0);
+  Rebuild();
+  InvalidateRect(st->hwnd, nullptr, FALSE);
+}
+
+void ToolListPaint(ToolListModal* st, HDC dc) {
+  RECT c{};
+  GetClientRect(st->hwnd, &c);
+  FillRect(dc, &c, g.brBg);
+  SetBkMode(dc, TRANSPARENT);
+  ToolListGeom gm = ToolListLayout(st->hwnd);
+  const int rad = SkinRadius();
+  RoundFill(dc, gm.card, g.brWhite, g.penLine, rad);
+
+  for (int i = 0; i < gm.rowCount; ++i) {
+    const Tool& t = g.tools[static_cast<size_t>(i)];
+    bool sel = i == st->sel;
+    RECT band = gm.row[i];
+    band.left += S(4);
+    band.right -= S(4);
+    if (sel) {
+      RoundFill(dc, band, g.brSel, g.penNull, Max(S(4), rad - S(4)));
+      RECT bar{band.left, band.top + S(8), band.left + S(3), band.bottom - S(8)};
+      RoundFill(dc, bar, g.brAccent, g.penNull, S(3));
+    } else if (i == st->hotRow) {
+      RoundFill(dc, band, g.brHover, g.penNull, Max(S(4), rad - S(4)));
+    }
+    int mid = (gm.row[i].top + gm.row[i].bottom) / 2;
+    std::wstring badge = ToolBadge(&t);
+    int bwid = TextWF(dc, g.fontSmall, badge.c_str()) + S(16);
+    RECT chip{gm.row[i].left + S(12), mid - S(9), gm.row[i].left + S(12) + bwid, mid + S(9)};
+    COLORREF tc = ToolColor(&t);
+    HBRUSH tb = CreateSolidBrush(tc);
+    RoundFill(dc, chip, tb, g.penNull, S(5));
+    DeleteObject(tb);
+    int lum = (GetRValue(tc) * 299 + GetGValue(tc) * 587 + GetBValue(tc) * 114) / 1000;
+    TextInF(dc, chip, badge.c_str(), lum > 150 ? RGB(0x11, 0x14, 0x18) : RGB(0xFF, 0xFF, 0xFF),
+            DT_CENTER, g.fontSmall);
+
+    RECT nm = gm.row[i];
+    nm.left = chip.right + S(12);
+    nm.right = gm.row[i].right - S(12);
+    int nameW = TextW(dc, t.name.c_str());
+    RECT nmr = nm;
+    nmr.right = Min(nm.left + nameW + S(8), nm.right);
+    TextIn(dc, nmr, t.name.c_str(), kText, DT_LEFT | DT_END_ELLIPSIS);
+    RECT ex = nm;
+    ex.left = nmr.right + S(6);
+    TextInF(dc, ex, t.exe.c_str(), kMuted, DT_LEFT | DT_END_ELLIPSIS | DT_PATH_ELLIPSIS,
+            g.fontMono);
+  }
+  if (gm.rowCount == 0) {
+    RECT hint = gm.card;
+    hint.top += S(24);
+    TextIn(dc, hint, L"还没有工具，点下面的「添加」或「扫描」", kMuted, DT_CENTER);
+  }
+
+  static const wchar_t* kLabels[] = {L"添加", L"编辑", L"删除", L"上移",
+                                     L"下移", L"颜色", L"扫描", L"关闭"};
+  for (int i = 0; i < 8; ++i) {
+    bool primary = i == 0;
+    bool hot = i == st->hotBtn;
+    HBRUSH fill = primary ? g.brAccent : (hot ? g.brHover : g.brWhite);
+    HPEN pen = primary ? g.penNull : (hot ? g.penAccent : g.penLine);
+    RoundFill(dc, gm.btn[i], fill, pen, Max(S(6), rad - S(2)));
+    TextInF(dc, gm.btn[i], kLabels[i], primary ? kOnAccent : (hot ? kAccent : kText), DT_CENTER,
+            g.fontSmall);
+  }
 }
 
 LRESULT CALLBACK ToolListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -2263,106 +2353,143 @@ LRESULT CALLBACK ToolListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       st = reinterpret_cast<ToolListModal*>(cs->lpCreateParams);
       SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
       st->hwnd = h;
-      RECT c{};
-      GetClientRect(h, &c);
-      const int pad = S(12);
-      const int bh = S(28);
-      const int by = c.bottom - bh - S(12);
-      st->list = CreateWindowExW(0, L"LISTBOX", L"",
-                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WS_VSCROLL |
-                                     LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-                                 pad, pad, c.right - pad * 2, by - pad - S(8), h,
-                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(501)), g.inst, nullptr);
-      SendMessageW(st->list, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
-      const wchar_t* labels[] = {L"添加", L"编辑", L"删除", L"上移", L"下移", L"颜色", L"扫描", L"关闭"};
-      int bw = S(58);
-      int x = pad;
-      for (int i = 0; i < 8; ++i) {
-        HWND b = CreateWindowExW(0, L"BUTTON", labels[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                                 x, by, bw, bh, h,
-                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(i + 1)), g.inst, nullptr);
-        SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
-        SetWindowTheme(b, L"", L"");
-        x += bw + S(6);
-      }
-      ToolListFill(st);
       return 0;
     }
-    case WM_COMMAND: {
+    case WM_PAINT: {
+      PAINTSTRUCT ps{};
+      HDC dc = BeginPaint(h, &ps);
+      if (st) ToolListPaint(st, dc);
+      EndPaint(h, &ps);
+      return 0;
+    }
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_MOUSEMOVE: {
       if (!st) break;
-      int id = LOWORD(w);
-      if (id == 501) {
-        if (HIWORD(w) == LBN_DBLCLK) {
-          int sel = ToolListSel(st);
-          if (sel >= 0) {
-            EditToolFlow(sel);
-            ToolListFill(st);
-          }
+      POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+      ToolListGeom gm = ToolListLayout(h);
+      int hr = -1;
+      for (int i = 0; i < gm.rowCount; ++i) {
+        if (PtInRect(&gm.row[i], pt)) hr = i;
+      }
+      int hb = -1;
+      for (int i = 0; i < 8; ++i) {
+        if (PtInRect(&gm.btn[i], pt)) hb = i;
+      }
+      if (hr != st->hotRow || hb != st->hotBtn) {
+        st->hotRow = hr;
+        st->hotBtn = hb;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      if (!st->tracking) {
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, h, 0};
+        TrackMouseEvent(&tme);
+        st->tracking = true;
+      }
+      return 0;
+    }
+    case WM_MOUSELEAVE:
+      if (st) {
+        st->tracking = false;
+        st->hotRow = -1;
+        st->hotBtn = -1;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      return 0;
+    case WM_LBUTTONDOWN: {
+      if (!st) break;
+      POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+      ToolListGeom gm = ToolListLayout(h);
+      for (int i = 0; i < gm.rowCount; ++i) {
+        if (PtInRect(&gm.row[i], pt)) {
+          st->sel = i;
+          InvalidateRect(h, nullptr, FALSE);
+          return 0;
         }
-        return 0;
       }
-      int sel = ToolListSel(st);
-      if (id == 1) {
-        AddToolFlow();
-        ToolListFill(st);
-        return 0;
-      }
-      if (id == 2) {
-        if (sel >= 0) {
-          EditToolFlow(sel);
-          ToolListFill(st);
+      for (int i = 0; i < 8; ++i) {
+        if (!PtInRect(&gm.btn[i], pt)) continue;
+        int sel = st->sel;
+        switch (i) {
+          case 0:
+            AddToolFlow();
+            break;
+          case 1:
+            if (sel >= 0 && sel < static_cast<int>(g.tools.size())) EditToolFlow(sel);
+            break;
+          case 2:
+            if (sel >= 0 && sel < static_cast<int>(g.tools.size())) DeleteToolFlow(sel);
+            break;
+          case 3:
+            ToolListMove(st, -1);
+            break;
+          case 4:
+            ToolListMove(st, 1);
+            break;
+          case 5:
+            if (sel >= 0 && sel < static_cast<int>(g.tools.size())) SetToolColorFlow(sel);
+            break;
+          case 6:
+            ScanToolsFlow();
+            break;
+          case 7:
+            st->alive = false;
+            DestroyWindow(h);
+            return 0;
+          default:
+            break;
         }
-        return 0;
-      }
-      if (id == 3) {
-        if (sel >= 0) {
-          DeleteToolFlow(sel);
-          ToolListFill(st);
+        if (st->sel >= static_cast<int>(g.tools.size())) {
+          st->sel = Max(0, static_cast<int>(g.tools.size()) - 1);
         }
-        return 0;
-      }
-      if (id == 4) {
-        ToolListMove(st, -1);
-        return 0;
-      }
-      if (id == 5) {
-        ToolListMove(st, 1);
-        return 0;
-      }
-      if (id == 6) {
-        if (sel >= 0) {
-          SetToolColorFlow(sel);
-          ToolListFill(st);
-        }
-        return 0;
-      }
-      if (id == 7) {
-        ScanToolsFlow();
-        ToolListFill(st);
-        return 0;
-      }
-      if (id == 8) {
-        st->alive = false;
-        DestroyWindow(h);
+        InvalidateRect(h, nullptr, FALSE);
         return 0;
       }
       return 0;
+    }
+    case WM_LBUTTONDBLCLK: {
+      if (!st) break;
+      POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+      ToolListGeom gm = ToolListLayout(h);
+      for (int i = 0; i < gm.rowCount; ++i) {
+        if (!PtInRect(&gm.row[i], pt)) continue;
+        st->sel = i;
+        EditToolFlow(i);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      return 0;
+    }
+    case WM_KEYDOWN: {
+      if (!st) break;
+      int n = static_cast<int>(g.tools.size());
+      if (w == VK_DOWN && n > 0) {
+        st->sel = Min(st->sel + 1, n - 1);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      if (w == VK_UP && n > 0) {
+        st->sel = Max(0, st->sel - 1);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      if (w == VK_RETURN && st->sel >= 0 && st->sel < n) {
+        EditToolFlow(st->sel);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      if (w == VK_DELETE && st->sel >= 0 && st->sel < n) {
+        DeleteToolFlow(st->sel);
+        st->sel = Max(0, Min(st->sel, static_cast<int>(g.tools.size()) - 1));
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      break;
     }
     case WM_CLOSE:
       if (st) st->alive = false;
       DestroyWindow(h);
       return 0;
-    case WM_ERASEBKGND: {
-      RECT c{};
-      GetClientRect(h, &c);
-      FillRect(reinterpret_cast<HDC>(w), &c, g.brBg);
-      return 1;
-    }
-    case WM_CTLCOLORSTATIC: {
-      SetTextColor(reinterpret_cast<HDC>(w), kText);
-      SetBkColor(reinterpret_cast<HDC>(w), kBg);
-      return reinterpret_cast<LRESULT>(g.brBg);
-    }
     default: break;
   }
   return DefWindowProcW(h, m, w, l);
@@ -2372,6 +2499,7 @@ void ShowToolManager() {
   static bool registered = false;
   if (!registered) {
     WNDCLASSW wc{};
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = ToolListProc;
     wc.hInstance = g.inst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
