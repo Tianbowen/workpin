@@ -186,7 +186,7 @@ enum StrId : int {
   StrToolName, StrToolExe, StrToolArgs, StrPickFolder, StrPickExe, StrOk,
   StrToolHint, StrAddToolTitle, StrEditToolTitle, StrExeFilter, StrToolNamePh,
   StrPreview, StrSampleFolder,
-  StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto, StrManageTools,
+  StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto, StrManageTools, StrShortName,
   StrCount
 };
 
@@ -209,7 +209,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"添加工具", L"编辑工具",
     L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
     L"将执行： ", L"D:\\Work\\示例工程",
-    L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）", L"工具…",
+    L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）", L"工具…", L"简写",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -229,7 +229,7 @@ const wchar_t* kStr[2][StrCount] = {
     L"Add tool", L"Edit tool",
     L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
     L"Runs: ", L"D:\\Work\\sample-project",
-    L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)", L"Tools...",
+    L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)", L"Tools...", L"Short",
   },
 };
 
@@ -253,6 +253,8 @@ struct Tool {
   std::wstring name;
   std::wstring exe;
   std::wstring args = L"{path}";
+  std::wstring shortName;
+  COLORREF color = CLR_INVALID;
 };
 
 enum class RowType : uint8_t { Node, DoneHead };
@@ -676,6 +678,7 @@ const Tool* FindTool(const std::wstring& name) {
 
 COLORREF ToolColor(const Tool* t) {
   if (!t) return kMuted;
+  if (t->color != CLR_INVALID) return t->color;
   static const COLORREF palette[] = {RGB(0x0E, 0x86, 0xD4), RGB(0x6E, 0x4F, 0xCB),
                                      RGB(0x2B, 0xA7, 0x74), RGB(0xD9, 0x7A, 0x2B),
                                      RGB(0xC0, 0x39, 0x7B)};
@@ -686,6 +689,7 @@ COLORREF ToolColor(const Tool* t) {
 
 std::wstring ToolBadge(const Tool* t) {
   if (!t) return L"";
+  if (!t->shortName.empty()) return t->shortName;
   const std::wstring& n = t->name;
   if (n.find(L"2022") != std::wstring::npos) return L"VS 2022";
   if (n.find(L"2019") != std::wstring::npos) return L"VS 2019";
@@ -925,7 +929,10 @@ bool Save() {
   swprintf_s(b, L"window=%d,%d,%d,%d\r\n", g.winX, g.winY, g.winW, g.winH);
   t += b;
   for (const auto& tl : g.tools) {
-    t += L"tool=" + Escape(tl.name) + L"|" + Escape(tl.exe) + L"|" + Escape(tl.args) + L"\r\n";
+    wchar_t cbuf[16]{};
+  swprintf_s(cbuf, L"%06X", (tl.color == CLR_INVALID) ? 0u : static_cast<unsigned>(tl.color & 0xFFFFFF));
+  t += L"tool=" + Escape(tl.name) + L"|" + Escape(tl.exe) + L"|" + Escape(tl.args) + L"|" +
+       Escape(tl.shortName) + L"|" + cbuf + L"\r\n";
   }
   auto kindName = [](Kind k) {
     if (k == Kind::Project) return L"project";
@@ -1070,14 +1077,25 @@ void Load() {
       } else if (key == L"tool") {
         size_t p1 = v.find(L'|');
         if (p1 != std::wstring::npos) {
-          size_t p2 = v.find(L'|', p1 + 1);
           Tool tl;
-          tl.name = Unescape(v.substr(0, p1));
-          if (p2 == std::wstring::npos) {
-            tl.exe = Unescape(v.substr(p1 + 1));
-          } else {
-            tl.exe = Unescape(v.substr(p1 + 1, p2 - p1 - 1));
-            tl.args = Unescape(v.substr(p2 + 1));
+          std::vector<std::wstring> parts;
+          size_t start = 0;
+          for (;;) {
+            size_t bar = v.find(L'|', start);
+            if (bar == std::wstring::npos) {
+              parts.push_back(v.substr(start));
+              break;
+            }
+            parts.push_back(v.substr(start, bar - start));
+            start = bar + 1;
+          }
+          tl.name = Unescape(parts[0]);
+          if (parts.size() > 1) tl.exe = Unescape(parts[1]);
+          if (parts.size() > 2) tl.args = Unescape(parts[2]);
+          if (parts.size() > 3) tl.shortName = Unescape(parts[3]);
+          if (parts.size() > 4 && !parts[4].empty()) {
+            unsigned rgb = static_cast<unsigned>(wcstoul(parts[4].c_str(), nullptr, 16));
+            tl.color = RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
           }
           if (tl.args.empty()) tl.args = L"{path}";
           if (!tl.name.empty()) g.tools.push_back(tl);
@@ -2155,30 +2173,237 @@ void EditToolFlow(int idx);
 void DeleteToolFlow(int idx);
 void ScanToolsFlow();
 
-void ShowToolManager() {
+void SetToolColorFlow(int idx) {
+  if (idx < 0 || idx >= static_cast<int>(g.tools.size())) return;
+  static const COLORREF kColors[] = {RGB(0x0E, 0x86, 0xD4), RGB(0x6E, 0x4F, 0xCB),
+                                     RGB(0x2B, 0xA7, 0x74), RGB(0xD9, 0x7A, 0x2B),
+                                     RGB(0xC0, 0x39, 0x7B), RGB(0x55, 0x5F, 0x6D)};
+  static const wchar_t* kNames[] = {L"蓝", L"紫", L"绿", L"橙", L"粉", L"灰"};
   HMENU m = CreatePopupMenu();
-  for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
-    HMENU sub = CreatePopupMenu();
-    AppendMenuW(sub, MF_STRING, static_cast<UINT_PTR>(1000 + i * 10 + 1), Tr(StrEditTool));
-    AppendMenuW(sub, MF_STRING, static_cast<UINT_PTR>(1000 + i * 10 + 2), Tr(StrDeleteTool));
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(sub),
-                g.tools[static_cast<size_t>(i)].name.c_str());
+  for (int i = 0; i < 6; ++i) {
+    UINT f = MF_STRING;
+    if (g.tools[static_cast<size_t>(idx)].color == kColors[i]) f |= MF_CHECKED;
+    AppendMenuW(m, f, static_cast<UINT_PTR>(i + 1), kNames[i]);
   }
-  if (!g.tools.empty()) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(m, MF_STRING, 1, Tr(StrAddTool));
-  AppendMenuW(m, MF_STRING, 2, Tr(StrScanTools));
-  POINT p{g.lay.more.left, g.lay.more.bottom};
-  ClientToScreen(g.hwnd, &p);
-  int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, g.hwnd, nullptr);
+  POINT p{};
+  GetCursorPos(&p);
+  int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, g.hwnd, nullptr);
   DestroyMenu(m);
-  if (cmd == 1) { AddToolFlow(); return; }
-  if (cmd == 2) { ScanToolsFlow(); return; }
-  if (cmd >= 1000) {
-    int idx = (cmd - 1000) / 10;
-    int op = (cmd - 1000) % 10;
-    if (op == 1) EditToolFlow(idx);
-    else if (op == 2) DeleteToolFlow(idx);
+  if (cmd >= 1 && cmd <= 6) {
+    g.tools[static_cast<size_t>(idx)].color = kColors[cmd - 1];
+    Save();
+    Rebuild();
+    Relayout();
+    InvalidateAll();
   }
+}
+
+struct ToolListModal {
+  HWND hwnd = nullptr;
+  HWND list = nullptr;
+  bool alive = false;
+};
+
+void ToolListFill(ToolListModal* st) {
+  if (!st || !st->list) return;
+  SendMessageW(st->list, LB_RESETCONTENT, 0, 0);
+  for (int i = 0; i < static_cast<int>(g.tools.size()); ++i) {
+    const Tool& t = g.tools[static_cast<size_t>(i)];
+    std::wstring line = ToolBadge(&t) + L"    " + t.name + L"    " + t.exe;
+    SendMessageW(st->list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+  }
+  int sel = static_cast<int>(SendMessageW(st->list, LB_GETCURSEL, 0, 0));
+  if (sel < 0 && !g.tools.empty()) SendMessageW(st->list, LB_SETCURSEL, 0, 0);
+}
+
+int ToolListSel(ToolListModal* st) {
+  if (!st || !st->list) return -1;
+  return static_cast<int>(SendMessageW(st->list, LB_GETCURSEL, 0, 0));
+}
+
+void ToolListMove(ToolListModal* st, int delta) {
+  int sel = ToolListSel(st);
+  int n = static_cast<int>(g.tools.size());
+  int dst = sel + delta;
+  if (sel < 0 || dst < 0 || dst >= n) return;
+  std::swap(g.tools[static_cast<size_t>(sel)], g.tools[static_cast<size_t>(dst)]);
+  Save();
+  ToolListFill(st);
+  SendMessageW(st->list, LB_SETCURSEL, dst, 0);
+}
+
+LRESULT CALLBACK ToolListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  ToolListModal* st = reinterpret_cast<ToolListModal*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  switch (m) {
+    case WM_CREATE: {
+      auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
+      st = reinterpret_cast<ToolListModal*>(cs->lpCreateParams);
+      SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+      st->hwnd = h;
+      RECT c{};
+      GetClientRect(h, &c);
+      const int pad = S(12);
+      const int bh = S(28);
+      const int by = c.bottom - bh - S(12);
+      st->list = CreateWindowExW(0, L"LISTBOX", L"",
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WS_VSCROLL |
+                                     LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                                 pad, pad, c.right - pad * 2, by - pad - S(8), h,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(501)), g.inst, nullptr);
+      SendMessageW(st->list, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+      const wchar_t* labels[] = {L"添加", L"编辑", L"删除", L"上移", L"下移", L"颜色", L"扫描", L"关闭"};
+      int bw = S(58);
+      int x = pad;
+      for (int i = 0; i < 8; ++i) {
+        HWND b = CreateWindowExW(0, L"BUTTON", labels[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                                 x, by, bw, bh, h,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(i + 1)), g.inst, nullptr);
+        SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
+        SetWindowTheme(b, L"", L"");
+        x += bw + S(6);
+      }
+      ToolListFill(st);
+      return 0;
+    }
+    case WM_COMMAND: {
+      if (!st) break;
+      int id = LOWORD(w);
+      if (id == 501) {
+        if (HIWORD(w) == LBN_DBLCLK) {
+          int sel = ToolListSel(st);
+          if (sel >= 0) {
+            EditToolFlow(sel);
+            ToolListFill(st);
+          }
+        }
+        return 0;
+      }
+      int sel = ToolListSel(st);
+      if (id == 1) {
+        AddToolFlow();
+        ToolListFill(st);
+        return 0;
+      }
+      if (id == 2) {
+        if (sel >= 0) {
+          EditToolFlow(sel);
+          ToolListFill(st);
+        }
+        return 0;
+      }
+      if (id == 3) {
+        if (sel >= 0) {
+          DeleteToolFlow(sel);
+          ToolListFill(st);
+        }
+        return 0;
+      }
+      if (id == 4) {
+        ToolListMove(st, -1);
+        return 0;
+      }
+      if (id == 5) {
+        ToolListMove(st, 1);
+        return 0;
+      }
+      if (id == 6) {
+        if (sel >= 0) {
+          SetToolColorFlow(sel);
+          ToolListFill(st);
+        }
+        return 0;
+      }
+      if (id == 7) {
+        ScanToolsFlow();
+        ToolListFill(st);
+        return 0;
+      }
+      if (id == 8) {
+        st->alive = false;
+        DestroyWindow(h);
+        return 0;
+      }
+      return 0;
+    }
+    case WM_CLOSE:
+      if (st) st->alive = false;
+      DestroyWindow(h);
+      return 0;
+    case WM_ERASEBKGND: {
+      RECT c{};
+      GetClientRect(h, &c);
+      FillRect(reinterpret_cast<HDC>(w), &c, g.brBg);
+      return 1;
+    }
+    case WM_CTLCOLORSTATIC: {
+      SetTextColor(reinterpret_cast<HDC>(w), kText);
+      SetBkColor(reinterpret_cast<HDC>(w), kBg);
+      return reinterpret_cast<LRESULT>(g.brBg);
+    }
+    default: break;
+  }
+  return DefWindowProcW(h, m, w, l);
+}
+
+void ShowToolManager() {
+  static bool registered = false;
+  if (!registered) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = ToolListProc;
+    wc.hInstance = g.inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = g.brBg;
+    wc.lpszClassName = L"WorkpinToolList";
+    RegisterClassW(&wc);
+    registered = true;
+  }
+  ToolListModal st;
+  st.alive = true;
+  EnableWindow(g.hwnd, FALSE);
+  RECT pr{};
+  GetWindowRect(g.hwnd, &pr);
+  int w = S(560);
+  int h = S(420);
+  int x = pr.left + ((pr.right - pr.left) - w) / 2;
+  int y = pr.top + ((pr.bottom - pr.top) - h) / 2;
+  RECT wa{};
+  if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0) && wa.right > wa.left) {
+    if (x + w > wa.right) x = wa.right - w;
+    if (y + h > wa.bottom) y = wa.bottom - h;
+    if (x < wa.left) x = wa.left;
+    if (y < wa.top) y = wa.top;
+  }
+  HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"WorkpinToolList", Tr(StrManageTools),
+                             WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, w, h, g.hwnd, nullptr, g.inst,
+                             &st);
+  if (!dlg) {
+    EnableWindow(g.hwnd, TRUE);
+    return;
+  }
+  ShowWindow(dlg, SW_SHOW);
+  UpdateWindow(dlg);
+  MSG msg{};
+  while (st.alive && GetMessageW(&msg, nullptr, 0, 0)) {
+    if (msg.message == WM_QUIT) {
+      st.alive = false;
+      PostQuitMessage(static_cast<int>(msg.wParam));
+      break;
+    }
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+      st.alive = false;
+      DestroyWindow(dlg);
+      continue;
+    }
+    if (!IsDialogMessageW(dlg, &msg)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    if (!IsWindow(dlg)) break;
+  }
+  EnableWindow(g.hwnd, TRUE);
+  SetForegroundWindow(g.hwnd);
+  Relayout();
+  InvalidateAll();
 }
 
 void ShowMoreMenu() {
@@ -2583,16 +2808,13 @@ void PaintRow(HDC dc, int idx) {
   };
   if (gm.hasBadge) {
     const Tool* tl = FindTool(n->tool);
-    RoundFill(dc, gm.badge, g.brField, g.penNull, S(5));
-    int mid = (gm.badge.top + gm.badge.bottom) / 2;
-    RECT sq{gm.badge.left + S(6), mid - S(4), gm.badge.left + S(14), mid + S(4)};
-    HBRUSH br = CreateSolidBrush(ToolColor(tl));
-    Dot(dc, sq, br);
-    DeleteObject(br);
-    RECT bt = gm.badge;
-    bt.left += S(17);
-    bt.right -= S(2);
-    TextInF(dc, bt, ToolBadge(tl).c_str(), kMuted, DT_LEFT, g.fontSmall);
+    COLORREF tc = ToolColor(tl);
+    HBRUSH tb = CreateSolidBrush(tc);
+    RoundFill(dc, gm.badge, tb, g.penNull, S(5));
+    DeleteObject(tb);
+    int lum = (GetRValue(tc) * 299 + GetGValue(tc) * 587 + GetBValue(tc) * 114) / 1000;
+    TextInF(dc, gm.badge, ToolBadge(tl).c_str(),
+            lum > 150 ? RGB(0x11, 0x14, 0x18) : RGB(0xFF, 0xFF, 0xFF), DT_CENTER, g.fontSmall);
   }
   if (gm.hasFolder) {
     bool on = hot && g.hot.kind == HitKind::Folder;
@@ -3022,6 +3244,7 @@ struct ToolModal {
   HWND nameEd = nullptr;
   HWND exeEd = nullptr;
   HWND argEd = nullptr;
+  HWND shortEd = nullptr;
   HWND prev = nullptr;
 };
 
@@ -3091,6 +3314,10 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
       label(Tr(StrToolArgs));
       st->argEd = edit(203, st->tool.args, ew);
+      y += rh + S(10);
+
+      label(Tr(StrShortName));
+      st->shortEd = edit(204, st->tool.shortName, ew);
       y += rh + S(6);
 
       HWND hint = CreateWindowExW(0, L"STATIC", Tr(StrToolHint), WS_CHILD | WS_VISIBLE | SS_LEFT,
@@ -3145,6 +3372,7 @@ LRESULT CALLBACK ToolProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         st->tool.name = name;
         st->tool.exe = exe;
+        st->tool.shortName = Trim(GetWinText(st->shortEd));
         st->tool.args = args.empty() ? std::wstring(L"{path}") : args;
         st->ok = true;
         st->alive = false;
@@ -3236,7 +3464,7 @@ bool EditToolModal(Tool& tool, bool isNew) {
   RECT pr{};
   GetWindowRect(g.hwnd, &pr);
   int w = S(620);
-  int h = S(312);
+  int h = S(352);
   int x = pr.left + ((pr.right - pr.left) - w) / 2;
   int y = pr.top + ((pr.bottom - pr.top) - h) / 2;
   RECT wa{};
