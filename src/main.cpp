@@ -2185,17 +2185,40 @@ void SetToolColorFlow(int idx) {
     if (g.tools[static_cast<size_t>(idx)].color == kColors[i]) f |= MF_CHECKED;
     AppendMenuW(m, f, static_cast<UINT_PTR>(i + 1), kNames[i]);
   }
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING, 7, L"自定义色…");
   POINT p{};
   GetCursorPos(&p);
   int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, g.hwnd, nullptr);
   DestroyMenu(m);
+  COLORREF picked = CLR_INVALID;
   if (cmd >= 1 && cmd <= 6) {
-    g.tools[static_cast<size_t>(idx)].color = kColors[cmd - 1];
-    Save();
-    Rebuild();
-    Relayout();
-    InvalidateAll();
+    picked = kColors[cmd - 1];
+  } else if (cmd == 7) {
+    static COLORREF custom[16]{};
+    CHOOSECOLORW cc{};
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = g.hwnd;
+    cc.rgbResult = g.tools[static_cast<size_t>(idx)].color == CLR_INVALID
+                       ? RGB(0x0E, 0x86, 0xD4)
+                       : g.tools[static_cast<size_t>(idx)].color;
+    cc.lpCustColors = custom;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return;
+    picked = cc.rgbResult;
+    for (int i = 0; i < 16; ++i) {
+      if (custom[i] == 0) {
+        custom[i] = picked;
+        break;
+      }
+    }
   }
+  if (picked == CLR_INVALID) return;
+  g.tools[static_cast<size_t>(idx)].color = picked;
+  Save();
+  Rebuild();
+  Relayout();
+  InvalidateAll();
 }
 
 struct ToolListModal {
