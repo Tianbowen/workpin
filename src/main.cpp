@@ -2334,8 +2334,8 @@ void ToolListPaint(ToolListModal* st, HDC dc) {
     TextIn(dc, hint, L"还没有工具，点下面的「添加」或「扫描」", kMuted, DT_CENTER);
   }
 
-  static const wchar_t* kLabels[] = {L"添加", L"编辑", L"删除", L"上移",
-                                     L"下移", L"颜色", L"扫描", L"关闭"};
+  static const wchar_t* kLabels[] = {L"＋ 添加", L"✎ 编辑", L"× 删除", L"↑ 上移",
+                                     L"↓ 下移", L"● 颜色", L"扫描", L"×"};
   for (int i = 0; i < 8; ++i) {
     bool primary = i == 0;
     bool hot = i == st->hotBtn;
