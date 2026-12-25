@@ -192,6 +192,9 @@ enum StrId : int {
   StrToolHint, StrAddToolTitle, StrEditToolTitle, StrExeFilter, StrToolNamePh,
   StrPreview, StrSampleFolder,
   StrTheme, StrThemeAuto, StrNew, StrMore, StrFont, StrFontAuto, StrManageTools, StrShortName,
+  StrClose, StrScanning, StrScanDone, StrScanCancel, StrScanNone,
+  StrScanPick, StrScanPickHint, StrScanPickEmpty, StrPickAll, StrPickNone, StrPickAdd,
+  StrToolCount, StrToolHintBar,
   StrCount
 };
 
@@ -215,6 +218,10 @@ const wchar_t* kStr[2][StrCount] = {
     L"程序 (*.exe)|*.exe|所有文件 (*.*)|*.*|", L"未命名工具",
     L"将执行： ", L"D:\\Work\\示例工程",
     L"主题", L"跟随系统", L"新建", L"更多", L"字体", L"自动（等线优先）", L"工具…", L"简写",
+    L"× 关闭", L"正在扫描已安装的 IDE…", L"已添加 %d 个工具", L"扫描完成，未添加", L"没有发现新的工具",
+    L"扫描结果", L"找到 %d 个工具，勾选要添加的", L"没有发现新的工具，已配置的 IDE 不会重复出现",
+    L"全选", L"全不选", L"＋ 添加选中",
+    L"共 %d 个工具", L"双击行可编辑，选中后可用下方按钮",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -235,6 +242,11 @@ const wchar_t* kStr[2][StrCount] = {
     L"Programs (*.exe)|*.exe|All files (*.*)|*.*|", L"Untitled tool",
     L"Runs: ", L"D:\\Work\\sample-project",
     L"Theme", L"Follow system", L"New", L"More", L"Font", L"Auto (preferred)", L"Tools...", L"Short",
+    L"× Close", L"Scanning installed IDEs...", L"Added %d tool(s)", L"Scan finished, nothing added",
+    L"No new tools found",
+    L"Scan results", L"Found %d tool(s). Pick the ones to add.", L"No new tools found. Configured ones are skipped.",
+    L"All", L"None", L"+ Add selected",
+    L"%d tool(s)", L"Double-click a row to edit; use the buttons below",
   },
 };
 
@@ -2177,7 +2189,7 @@ void ShowFilterMenu() {
 void AddToolFlow();
 void EditToolFlow(int idx);
 void DeleteToolFlow(int idx);
-void ScanToolsFlow();
+void ScanToolsFlow(HWND host);
 
 void SetToolColorFlow(int idx) {
   if (idx < 0 || idx >= static_cast<int>(g.tools.size())) return;
@@ -2234,10 +2246,12 @@ struct ToolListModal {
   int hotRow = -1;
   int hotBtn = -1;
   bool tracking = false;
+  std::wstring status;
 };
 
 struct ToolListGeom {
   RECT card{};
+  RECT status{};
   RECT row[32]{};
   int rowCount = 0;
   RECT btn[8]{};
@@ -2259,11 +2273,18 @@ ToolListGeom ToolListLayout(HWND h) {
     gl.btn[i] = R(x, by, bw, bh);
     x += bw + gap;
   }
-  gl.card = R(pad, pad, Max(S(80), c.right - pad * 2), Max(S(60), by - S(12) - pad));
+  const int sh = S(18);
+  int sy = by - S(8) - sh;
+  gl.status = R(pad + S(4), sy, Max(S(80), c.right - pad * 2 - S(8)), sh);
+  gl.card = R(pad, pad, Max(S(80), c.right - pad * 2), Max(S(60), sy - S(4) - pad));
   int y = gl.card.top + S(6);
   int n = static_cast<int>(g.tools.size());
   if (n > 32) n = 32;
   for (int i = 0; i < n; ++i) {
+    if (y + S(40) > gl.card.bottom - S(4)) {
+      n = i;
+      break;
+    }
     gl.row[i] = R(gl.card.left + S(6), y, gl.card.right - gl.card.left - S(12), S(40));
     y += S(40);
   }
@@ -2334,8 +2355,22 @@ void ToolListPaint(ToolListModal* st, HDC dc) {
     TextIn(dc, hint, L"还没有工具，点下面的「添加」或「扫描」", kMuted, DT_CENTER);
   }
 
-  static const wchar_t* kLabels[] = {L"＋ 添加", L"✎ 编辑", L"× 删除", L"↑ 上移",
-                                     L"↓ 下移", L"● 颜色", L"扫描", L"×"};
+  wchar_t cbuf[64];
+  swprintf_s(cbuf, Tr(StrToolCount), static_cast<int>(g.tools.size()));
+  TextInF(dc, gm.status, cbuf, kMuted, DT_RIGHT, g.fontSmall);
+  bool hasStatus = !st->status.empty();
+  RECT line = gm.status;
+  if (hasStatus) {
+    int mid = (line.top + line.bottom) / 2;
+    RECT dot{line.left, mid - S(2), line.left + S(4), mid + S(2)};
+    RoundFill(dc, dot, g.brAccent, g.penNull, S(2));
+    line.left += S(10);
+  }
+  TextInF(dc, line, hasStatus ? st->status.c_str() : Tr(StrToolHintBar),
+          hasStatus ? kAccent : kMuted, DT_LEFT | DT_END_ELLIPSIS, g.fontSmall);
+
+  const wchar_t* kLabels[] = {L"＋ 添加", L"✎ 编辑", L"× 删除", L"↑ 上移",
+                              L"↓ 下移", L"● 颜色", L"扫描", Tr(StrClose)};
   for (int i = 0; i < 8; ++i) {
     bool primary = i == 0;
     bool hot = i == st->hotBtn;
@@ -2429,6 +2464,7 @@ LRESULT CALLBACK ToolListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       for (int i = 0; i < 8; ++i) {
         if (!PtInRect(&gm.btn[i], pt)) continue;
         int sel = st->sel;
+        if (i != 6) st->status.clear();
         switch (i) {
           case 0:
             AddToolFlow();
@@ -2449,7 +2485,7 @@ LRESULT CALLBACK ToolListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (sel >= 0 && sel < static_cast<int>(g.tools.size())) SetToolColorFlow(sel);
             break;
           case 6:
-            ScanToolsFlow();
+            ScanToolsFlow(h);
             break;
           case 7:
             st->alive = false;
@@ -3734,14 +3770,376 @@ void DeleteToolFlow(int idx) {
   SaveAndRefresh();
 }
 
-void ScanToolsFlow() {
-  CommitDetail();
-  std::vector<Tool> found = ScanInstalledTools();
-  for (auto& t : found) {
+void SetToolListStatus(HWND h, const wchar_t* text) {
+  if (!h) return;
+  auto* st = reinterpret_cast<ToolListModal*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  if (!st) return;
+  st->status = text ? text : L"";
+  InvalidateRect(h, nullptr, FALSE);
+  UpdateWindow(h);
+}
+
+struct ScanPickModal {
+  HWND hwnd = nullptr;
+  bool alive = false;
+  bool ok = false;
+  int added = 0;
+  std::vector<Tool> items;
+  std::vector<char> pick;
+  int sel = -1;
+  int hotRow = -1;
+  int hotBtn = -1;
+  bool tracking = false;
+};
+
+struct ScanPickGeom {
+  RECT card{};
+  RECT hint{};
+  RECT row[64]{};
+  int rowCount = 0;
+  RECT btn[4]{};
+};
+
+int ScanPickPicked(const ScanPickModal* st) {
+  int n = 0;
+  for (char c : st->pick) {
+    if (c) ++n;
+  }
+  return n;
+}
+
+ScanPickGeom ScanPickLayout(HWND h, const ScanPickModal* st) {
+  ScanPickGeom gl{};
+  RECT c{};
+  GetClientRect(h, &c);
+  const int pad = S(14);
+  const int bh = S(30);
+  const int gap = S(8);
+  int by = c.bottom - pad - bh;
+  int right = c.right - pad;
+  gl.btn[3] = R(right - S(112), by, S(112), bh);
+  gl.btn[2] = R(gl.btn[3].left - gap - S(80), by, S(80), bh);
+  gl.btn[0] = R(pad, by, S(64), bh);
+  gl.btn[1] = R(pad + S(64) + gap, by, S(76), bh);
+  gl.card = R(pad, pad, Max(S(120), c.right - pad * 2), Max(S(80), by - S(12) - pad));
+  gl.hint = R(gl.card.left + S(14), gl.card.top + S(10), gl.card.right - gl.card.left - S(28), S(18));
+  int y = gl.hint.bottom + S(8);
+  int n = static_cast<int>(st->items.size());
+  if (n > 64) n = 64;
+  for (int i = 0; i < n; ++i) {
+    if (y + S(46) > gl.card.bottom - S(6)) {
+      n = i;
+      break;
+    }
+    gl.row[i] = R(gl.card.left + S(8), y, gl.card.right - gl.card.left - S(16), S(46));
+    y += S(46);
+  }
+  gl.rowCount = n;
+  return gl;
+}
+
+void ScanPickPaint(ScanPickModal* st, HDC dc) {
+  RECT c{};
+  GetClientRect(st->hwnd, &c);
+  FillRect(dc, &c, g.brBg);
+  SetBkMode(dc, TRANSPARENT);
+  ScanPickGeom gm = ScanPickLayout(st->hwnd, st);
+  const int rad = SkinRadius();
+  RoundFill(dc, gm.card, g.brWhite, g.penLine, rad);
+
+  wchar_t buf[160];
+  const bool any = !st->items.empty();
+  if (any) swprintf_s(buf, Tr(StrScanPickHint), static_cast<int>(st->items.size()));
+  TextInF(dc, gm.hint, any ? buf : Tr(StrScanPickEmpty), kMuted, DT_LEFT | DT_END_ELLIPSIS,
+          g.fontSmall);
+
+  for (int i = 0; i < gm.rowCount; ++i) {
+    const Tool& t = st->items[static_cast<size_t>(i)];
+    bool sel = i == st->sel;
+    RECT band = gm.row[i];
+    band.left += S(2);
+    band.right -= S(2);
+    if (sel) {
+      RoundFill(dc, band, g.brSel, g.penNull, Max(S(4), rad - S(4)));
+    } else if (i == st->hotRow) {
+      RoundFill(dc, band, g.brHover, g.penNull, Max(S(4), rad - S(4)));
+    }
+    int mid = (gm.row[i].top + gm.row[i].bottom) / 2;
+    RECT cb = R(gm.row[i].left + S(10), mid - S(8), S(16), S(16));
+    if (st->pick[static_cast<size_t>(i)]) {
+      RoundFill(dc, cb, g.brAccent, g.penNull, S(4));
+      TextInF(dc, cb, L"✓", kOnAccent, DT_CENTER, g.fontSmall);
+    } else {
+      RoundFill(dc, cb, g.brWhite, g.penLine, S(4));
+    }
+    std::wstring badge = ToolBadge(&t);
+    int bwid = TextWF(dc, g.fontSmall, badge.c_str()) + S(16);
+    int cx = cb.right + S(10);
+    RECT chip{cx, mid - S(9), cx + bwid, mid + S(9)};
+    COLORREF tc = ToolColor(&t);
+    HBRUSH tb = CreateSolidBrush(tc);
+    RoundFill(dc, chip, tb, g.penNull, S(5));
+    DeleteObject(tb);
+    int lum = (GetRValue(tc) * 299 + GetGValue(tc) * 587 + GetBValue(tc) * 114) / 1000;
+    TextInF(dc, chip, badge.c_str(), lum > 150 ? RGB(0x11, 0x14, 0x18) : RGB(0xFF, 0xFF, 0xFF),
+            DT_CENTER, g.fontSmall);
+
+    RECT nm = gm.row[i];
+    nm.left = chip.right + S(12);
+    nm.right = gm.row[i].right - S(12);
+    RECT nr = nm;
+    nr.top = mid - S(17);
+    nr.bottom = mid - S(1);
+    TextIn(dc, nr, t.name.c_str(), kText, DT_LEFT | DT_END_ELLIPSIS);
+    RECT er = nm;
+    er.top = mid + S(1);
+    er.bottom = mid + S(17);
+    TextInF(dc, er, t.exe.c_str(), kMuted, DT_LEFT | DT_PATH_ELLIPSIS, g.fontMono);
+  }
+
+  const bool canAdd = ScanPickPicked(st) > 0;
+  const wchar_t* labels[4] = {Tr(StrPickAll), Tr(StrPickNone), Tr(StrCancel), Tr(StrPickAdd)};
+  for (int i = 0; i < 4; ++i) {
+    bool primary = i == 3;
+    bool usable = !primary || canAdd;
+    bool hot = i == st->hotBtn && usable;
+    HBRUSH fill = primary ? (canAdd ? g.brAccent : g.brField) : (hot ? g.brHover : g.brWhite);
+    HPEN pen = primary ? (canAdd ? g.penNull : g.penLine) : (hot ? g.penAccent : g.penLine);
+    RoundFill(dc, gm.btn[i], fill, pen, Max(S(6), rad - S(2)));
+    COLORREF fg = primary ? (canAdd ? kOnAccent : kMuted) : (hot ? kAccent : kText);
+    TextInF(dc, gm.btn[i], labels[i], fg, DT_CENTER, g.fontSmall);
+  }
+}
+
+void ScanPickConfirm(ScanPickModal* st) {
+  int n = 0;
+  for (size_t i = 0; i < st->items.size(); ++i) {
+    if (!st->pick[i]) continue;
+    Tool t = st->items[i];
     t.name = UniqueToolName(t.name);
     g.tools.push_back(t);
+    ++n;
   }
-  SaveAndRefresh();
+  st->added = n;
+  st->ok = n > 0;
+  if (n > 0) SaveAndRefresh();
+  st->alive = false;
+  DestroyWindow(st->hwnd);
+}
+
+LRESULT CALLBACK ScanPickProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  ScanPickModal* st = reinterpret_cast<ScanPickModal*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  switch (m) {
+    case WM_CREATE: {
+      auto* cs = reinterpret_cast<CREATESTRUCTW*>(l);
+      st = reinterpret_cast<ScanPickModal*>(cs->lpCreateParams);
+      SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+      st->hwnd = h;
+      return 0;
+    }
+    case WM_PAINT: {
+      PAINTSTRUCT ps{};
+      HDC dc = BeginPaint(h, &ps);
+      RECT c{};
+      GetClientRect(h, &c);
+      int w = Max(1, c.right);
+      int hh = Max(1, c.bottom);
+      static HDC mem = nullptr;
+      static HBITMAP bmp = nullptr;
+      static int mw = 0, mh = 0;
+      if (!mem) mem = CreateCompatibleDC(dc);
+      if (!bmp || mw != w || mh != hh) {
+        if (bmp) DeleteObject(bmp);
+        bmp = CreateCompatibleBitmap(dc, w, hh);
+        mw = w;
+        mh = hh;
+      }
+      HGDIOBJ old = SelectObject(mem, bmp);
+      if (st) ScanPickPaint(st, mem);
+      BitBlt(dc, 0, 0, w, hh, mem, 0, 0, SRCCOPY);
+      SelectObject(mem, old);
+      EndPaint(h, &ps);
+      return 0;
+    }
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_MOUSEMOVE: {
+      if (!st) break;
+      POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+      ScanPickGeom gm = ScanPickLayout(h, st);
+      int hr = -1;
+      for (int i = 0; i < gm.rowCount; ++i) {
+        if (PtInRect(&gm.row[i], pt)) hr = i;
+      }
+      int hb = -1;
+      for (int i = 0; i < 4; ++i) {
+        if (PtInRect(&gm.btn[i], pt)) hb = i;
+      }
+      if (hr != st->hotRow || hb != st->hotBtn) {
+        st->hotRow = hr;
+        st->hotBtn = hb;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      if (!st->tracking) {
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, h, 0};
+        TrackMouseEvent(&tme);
+        st->tracking = true;
+      }
+      return 0;
+    }
+    case WM_MOUSELEAVE:
+      if (st) {
+        st->tracking = false;
+        st->hotRow = -1;
+        st->hotBtn = -1;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      return 0;
+    case WM_LBUTTONDOWN: {
+      if (!st) break;
+      POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+      ScanPickGeom gm = ScanPickLayout(h, st);
+      for (int i = 0; i < gm.rowCount; ++i) {
+        if (!PtInRect(&gm.row[i], pt)) continue;
+        st->sel = i;
+        st->pick[static_cast<size_t>(i)] = st->pick[static_cast<size_t>(i)] ? 0 : 1;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      for (int i = 0; i < 4; ++i) {
+        if (!PtInRect(&gm.btn[i], pt)) continue;
+        if (i == 2) {
+          st->alive = false;
+          DestroyWindow(h);
+          return 0;
+        }
+        if (i == 3) {
+          if (ScanPickPicked(st) > 0) {
+            ScanPickConfirm(st);
+            return 0;
+          }
+          return 0;
+        }
+        char v = i == 0 ? 1 : 0;
+        for (auto& c2 : st->pick) c2 = v;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      return 0;
+    }
+    case WM_KEYDOWN: {
+      if (!st) break;
+      int n = static_cast<int>(st->items.size());
+      if (w == VK_DOWN && n > 0) {
+        st->sel = Min(Max(st->sel, 0) + 1, n - 1);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      if (w == VK_UP && n > 0) {
+        st->sel = Max(0, Min(st->sel, n) - 1);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      if (w == VK_SPACE && st->sel >= 0 && st->sel < n) {
+        st->pick[static_cast<size_t>(st->sel)] = st->pick[static_cast<size_t>(st->sel)] ? 0 : 1;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+      }
+      if (w == VK_RETURN && ScanPickPicked(st) > 0) {
+        ScanPickConfirm(st);
+        return 0;
+      }
+      break;
+    }
+    case WM_CLOSE:
+      if (st) st->alive = false;
+      DestroyWindow(h);
+      return 0;
+    default: break;
+  }
+  return DefWindowProcW(h, m, w, l);
+}
+
+int ShowScanPicker(HWND owner, const std::vector<Tool>& found) {
+  static bool registered = false;
+  if (!registered) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = ScanPickProc;
+    wc.hInstance = g.inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = g.brBg;
+    wc.lpszClassName = L"WorkpinScanPick";
+    RegisterClassW(&wc);
+    registered = true;
+  }
+  ScanPickModal st;
+  st.items = found;
+  st.pick.assign(found.size(), 1);
+  st.sel = found.empty() ? -1 : 0;
+  st.alive = true;
+  HWND parent = owner ? owner : g.hwnd;
+  EnableWindow(parent, FALSE);
+  RECT pr{};
+  GetWindowRect(parent, &pr);
+  int w = S(560);
+  int hgt = S(400);
+  int x = pr.left + ((pr.right - pr.left) - w) / 2;
+  int y = pr.top + ((pr.bottom - pr.top) - hgt) / 2;
+  RECT wa{};
+  if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0) && wa.right > wa.left) {
+    if (x + w > wa.right) x = wa.right - w;
+    if (y + hgt > wa.bottom) y = wa.bottom - hgt;
+    if (x < wa.left) x = wa.left;
+    if (y < wa.top) y = wa.top;
+  }
+  HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"WorkpinScanPick", Tr(StrScanPick),
+                             WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, w, hgt, parent, nullptr, g.inst,
+                             &st);
+  if (!dlg) {
+    EnableWindow(parent, TRUE);
+    return -1;
+  }
+  ShowWindow(dlg, SW_SHOW);
+  SetFocus(dlg);
+  UpdateWindow(dlg);
+  MSG msg{};
+  while (st.alive && GetMessageW(&msg, nullptr, 0, 0)) {
+    if (msg.message == WM_QUIT) {
+      st.alive = false;
+      PostQuitMessage(static_cast<int>(msg.wParam));
+      break;
+    }
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+      st.alive = false;
+      DestroyWindow(dlg);
+      continue;
+    }
+    if (!IsDialogMessageW(dlg, &msg)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    if (!IsWindow(dlg)) break;
+  }
+  EnableWindow(parent, TRUE);
+  SetForegroundWindow(parent);
+  return st.ok ? st.added : -1;
+}
+
+void ScanToolsFlow(HWND host) {
+  CommitDetail();
+  if (host) SetToolListStatus(host, Tr(StrScanning));
+  std::vector<Tool> found = ScanInstalledTools();
+  int added = ShowScanPicker(host ? host : g.hwnd, found);
+  if (!host) return;
+  wchar_t buf[128];
+  if (added > 0) {
+    swprintf_s(buf, Tr(StrScanDone), added);
+    SetToolListStatus(host, buf);
+  } else if (found.empty()) {
+    SetToolListStatus(host, Tr(StrScanNone));
+  } else {
+    SetToolListStatus(host, Tr(StrScanCancel));
+  }
 }
 
 void ShowToolMenu() {
@@ -3789,7 +4187,7 @@ void ShowToolMenu() {
     return;
   }
   if (cmd == 3) {
-    ScanToolsFlow();
+    ScanToolsFlow(nullptr);
     return;
   }
   const int cnt = static_cast<int>(g.tools.size());
