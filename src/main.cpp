@@ -2249,7 +2249,9 @@ ToolListGeom ToolListLayout(HWND h) {
   GetClientRect(h, &c);
   const int pad = S(14);
   const int bh = S(30);
-  const int bw = S(62);
+  int bw = (c.right - pad * 2 - S(6) * 7) / 8;
+  if (bw > S(72)) bw = S(72);
+  if (bw < S(44)) bw = S(44);
   const int gap = S(6);
   int by = c.bottom - pad - bh;
   int x = pad;
