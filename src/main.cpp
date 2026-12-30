@@ -14,6 +14,7 @@
 #include <winver.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cwchar>
 #include <cwctype>
@@ -195,6 +196,10 @@ enum StrId : int {
   StrClose, StrScanning, StrScanDone, StrScanCancel, StrScanNone,
   StrScanPick, StrScanPickHint, StrScanPickEmpty, StrPickAll, StrPickNone, StrPickAdd,
   StrToolCount, StrToolHintBar,
+  StrToolAdd, StrToolEdit, StrToolDelete, StrMoveUp, StrMoveDown, StrToolColor, StrScan,
+  StrNoTools,
+  StrColorBlue, StrColorPurple, StrColorGreen, StrColorOrange, StrColorPink, StrColorGray,
+  StrCustomColor,
   StrCount
 };
 
@@ -222,6 +227,9 @@ const wchar_t* kStr[2][StrCount] = {
     L"扫描结果", L"找到 %d 个工具，勾选要添加的", L"没有发现新的工具，已配置的 IDE 不会重复出现",
     L"全选", L"全不选", L"＋ 添加选中",
     L"共 %d 个工具", L"双击行可编辑，选中后可用下方按钮",
+    L"＋ 添加", L"✎ 编辑", L"× 删除", L"↑ 上移", L"↓ 下移", L"● 颜色", L"扫描",
+    L"还没有工具，点下面的「添加」或「扫描」",
+    L"蓝", L"紫", L"绿", L"橙", L"粉", L"灰", L"自定义色…",
   },
   {
     L"workpin", L"Pin", L"Lock", L"English", L"Search",
@@ -247,6 +255,9 @@ const wchar_t* kStr[2][StrCount] = {
     L"Scan results", L"Found %d tool(s). Pick the ones to add.", L"No new tools found. Configured ones are skipped.",
     L"All", L"None", L"+ Add selected",
     L"%d tool(s)", L"Double-click a row to edit; use the buttons below",
+    L"＋ Add", L"✎ Edit", L"× Delete", L"↑ Up", L"↓ Down", L"● Color", L"Scan",
+    L"No tools yet. Use Add or Scan below.",
+    L"Blue", L"Purple", L"Green", L"Orange", L"Pink", L"Gray", L"Custom color...",
   },
 };
 
@@ -372,6 +383,7 @@ struct App {
   HBRUSH brAccent = nullptr;
   HBRUSH brField = nullptr;
   HBRUSH brScroll = nullptr;
+  HBRUSH brOnAccent = nullptr;
   HPEN penLine = nullptr;
   HPEN penAccent = nullptr;
   HPEN penNull = nullptr;
@@ -1263,7 +1275,7 @@ void CreateFontForDpi() {
 void CreateBrushes() {
   for (HBRUSH* b : {&g.brBg, &g.brWhite, &g.brSel, &g.brHover, &g.brLine, &g.brMuted,
                     &g.brDoing, &g.brPaused, &g.brDone, &g.brChange, &g.brAccent, &g.brField,
-                    &g.brScroll}) {
+                    &g.brScroll, &g.brOnAccent}) {
     if (*b) {
       DeleteObject(*b);
       *b = nullptr;
@@ -1288,6 +1300,7 @@ void CreateBrushes() {
   g.brAccent = CreateSolidBrush(kAccent);
   g.brField = CreateSolidBrush(kField);
   g.brScroll = CreateSolidBrush(kScroll);
+  g.brOnAccent = CreateSolidBrush(kOnAccent);
   g.penLine = CreatePen(PS_SOLID, 1, kLine);
   g.penAccent = CreatePen(PS_SOLID, 2, kAccent);
   g.penNull = static_cast<HPEN>(GetStockObject(NULL_PEN));
@@ -2311,7 +2324,8 @@ void SetToolColorFlow(int idx) {
   static const COLORREF kColors[] = {RGB(0x0E, 0x86, 0xD4), RGB(0x6E, 0x4F, 0xCB),
                                      RGB(0x2B, 0xA7, 0x74), RGB(0xD9, 0x7A, 0x2B),
                                      RGB(0xC0, 0x39, 0x7B), RGB(0x55, 0x5F, 0x6D)};
-  static const wchar_t* kNames[] = {L"蓝", L"紫", L"绿", L"橙", L"粉", L"灰"};
+  static const wchar_t* kNames[] = {Tr(StrColorBlue),  Tr(StrColorPurple), Tr(StrColorGreen),
+                                    Tr(StrColorOrange), Tr(StrColorPink),  Tr(StrColorGray)};
   HMENU m = CreatePopupMenu();
   for (int i = 0; i < 6; ++i) {
     UINT f = MF_STRING;
@@ -2319,7 +2333,7 @@ void SetToolColorFlow(int idx) {
     AppendMenuW(m, f, static_cast<UINT_PTR>(i + 1), kNames[i]);
   }
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(m, MF_STRING, 7, L"自定义色…");
+  AppendMenuW(m, MF_STRING, 7, Tr(StrCustomColor));
   POINT p{};
   GetCursorPos(&p);
   int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, g.hwnd, nullptr);
@@ -2467,7 +2481,7 @@ void ToolListPaint(ToolListModal* st, HDC dc) {
   if (gm.rowCount == 0) {
     RECT hint = gm.card;
     hint.top += S(24);
-    TextIn(dc, hint, L"还没有工具，点下面的「添加」或「扫描」", kMuted, DT_CENTER);
+    TextIn(dc, hint, Tr(StrNoTools), kMuted, DT_CENTER);
   }
 
   wchar_t cbuf[64];
@@ -2484,8 +2498,9 @@ void ToolListPaint(ToolListModal* st, HDC dc) {
   TextInF(dc, line, hasStatus ? st->status.c_str() : Tr(StrToolHintBar),
           hasStatus ? kAccent : kMuted, DT_LEFT | DT_END_ELLIPSIS, g.fontSmall);
 
-  const wchar_t* kLabels[] = {L"＋ 添加", L"✎ 编辑", L"× 删除", L"↑ 上移",
-                              L"↓ 下移", L"● 颜色", L"扫描", Tr(StrClose)};
+  const wchar_t* kLabels[] = {Tr(StrToolAdd),    Tr(StrToolEdit),   Tr(StrToolDelete),
+                              Tr(StrMoveUp),     Tr(StrMoveDown),   Tr(StrToolColor),
+                              Tr(StrScan),       Tr(StrClose)};
   for (int i = 0; i < 8; ++i) {
     bool primary = i == 0;
     bool hot = i == st->hotBtn;
@@ -2994,16 +3009,57 @@ void DrawPencil(HDC dc, RECT rc, HPEN pen) {
   Poly(dc, pen, rc, xy, 6);
 }
 
-void DrawLock(HDC dc, RECT rc, HPEN pen, bool closed) {
-  const int body[] = {4, 8, 12, 8, 12, 14, 4, 14, 4, 8};
-  Poly(dc, pen, rc, body, 5);
-  if (closed) {
-    const int sh[] = {5, 8, 5, 5, 7, 3, 9, 3, 11, 5, 11, 8};
-    Poly(dc, pen, rc, sh, 6);
-  } else {
-    const int sh[] = {5, 8, 5, 5, 7, 3, 11, 3, 13, 5, 13, 7};
-    Poly(dc, pen, rc, sh, 6);
+RECT LockBox(RECT rc) {
+  int w = S(18);
+  int h = S(16);
+  int cx = (rc.left + rc.right) / 2;
+  int cy = (rc.top + rc.bottom) / 2;
+  return RECT{cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h};
+}
+
+// 按 Font Awesome Free 6.7.2 solid lock / lock-open（CC BY 4.0, Fonticons, Inc.）的轮廓复刻：
+// 锁体 14 宽，锁梁外径 9、内径 5。关闭时锁梁居中压在锁体上；
+// 打开时锁梁整体右移，右腿落在锁体右侧之外并带圆头。
+void DrawLock(HDC dc, RECT rc, HBRUSH fill, bool closed) {
+  auto px = [&](double v) {
+    return rc.left + static_cast<int>((rc.right - rc.left) * v / 18.0 + 0.5);
+  };
+  auto py = [&](double v) {
+    return rc.top + static_cast<int>((rc.bottom - rc.top) * v / 16.0 + 0.5);
+  };
+  HBRUSH oldB = static_cast<HBRUSH>(SelectObject(dc, fill));
+  HPEN oldP = static_cast<HPEN>(SelectObject(dc, g.penNull));
+
+  double bx0 = closed ? 2.0 : 0.0;
+  double bx1 = closed ? 16.0 : 14.0;
+  RoundRect(dc, px(bx0), py(6), px(bx1), py(16), px(bx0 + 4) - px(bx0), py(10) - py(6));
+
+  const double cx = closed ? 9.0 : 13.5;
+  const double cy = 4.5;
+  const double ro = 4.5;
+  const double ri = 2.5;
+  constexpr double kPi = 3.14159265358979323846;
+  constexpr int kSeg = 24;
+  POINT pts[kSeg * 2 + 2]{};
+  int n = 0;
+  for (int i = 0; i <= kSeg; ++i) {
+    double a = kPi * (1.0 + static_cast<double>(i) / kSeg);
+    pts[n++] = POINT{px(cx + ro * std::cos(a)), py(cy + ro * std::sin(a))};
   }
+  for (int i = kSeg; i >= 0; --i) {
+    double a = kPi * (1.0 + static_cast<double>(i) / kSeg);
+    pts[n++] = POINT{px(cx + ri * std::cos(a)), py(cy + ri * std::sin(a))};
+  }
+  Polygon(dc, pts, n);
+
+  RECT legL{px(cx - ro), py(cy), px(cx - ri), py(6)};
+  RECT legR{px(cx + ri), py(cy), px(cx + ro), py(6)};
+  FillRect(dc, &legL, fill);
+  FillRect(dc, &legR, fill);
+  if (!closed) Ellipse(dc, px(cx + ri), py(5), px(cx + ro), py(7));
+
+  SelectObject(dc, oldP);
+  SelectObject(dc, oldB);
 }
 
 void DrawFolder(HDC dc, RECT rc, HPEN pen) {
@@ -3286,10 +3342,10 @@ void PaintAll(HDC dc, const RECT& client) {
     bool lockHot = g.hot.kind == HitKind::BodyLock;
     if (g.bodyLocked) {
       RoundFill(dc, g.lay.bodyLock, g.brHover, lockHot ? g.penLine : g.penNull, S(10));
-      DrawLock(dc, IconBox(g.lay.bodyLock), g.penMuted, true);
+      DrawLock(dc, LockBox(g.lay.bodyLock), g.brMuted, true);
     } else {
       RoundFill(dc, g.lay.bodyLock, g.brAccent, g.penNull, S(10));
-      DrawLock(dc, IconBox(g.lay.bodyLock), g.penWhite, false);
+      DrawLock(dc, LockBox(g.lay.bodyLock), g.brOnAccent, false);
     }
     if (BodyOverflow()) {
       int th = BodyThumbH();
@@ -5093,7 +5149,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       }
       if (g.font) DeleteObject(g.font);
       for (HBRUSH br : {g.brBg, g.brWhite, g.brSel, g.brHover, g.brLine, g.brMuted,
-                        g.brDoing, g.brPaused, g.brDone, g.brChange}) {
+                        g.brDoing, g.brPaused, g.brDone, g.brChange, g.brAccent, g.brField,
+                        g.brScroll, g.brOnAccent}) {
         if (br) DeleteObject(br);
       }
       if (g.penLine) DeleteObject(g.penLine);
