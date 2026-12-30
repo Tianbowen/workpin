@@ -285,6 +285,7 @@ struct Row {
 
 enum class HitKind : uint8_t {
   None, Row, Title, Arrow, Status, Add, Rename, Head, ScrollThumb, ScrollTrack,
+  BodyThumb, BodyTrack, BodyLock,
   Empty, FilterBtn, NewTheme, MoreBtn, Folder, FolderBtn, ToolBtn
 };
 
@@ -327,7 +328,9 @@ struct Layout {
   RECT folderBtn{};
   RECT toolBtn{};
   RECT bodyLbl{};
+  RECT bodyLock{};
   RECT bodyEd{};
+  RECT bodyScroll{};
   RECT scroll{};
   int treeTop = 0;
   int treeBot = 0;
@@ -420,6 +423,9 @@ struct App {
 
   bool sbDrag = false;
   int sbGrab = 0;
+  bool bodyLocked = true;
+  bool bodySbDrag = false;
+  int bodySbGrab = 0;
 
   bool dragging = false;
   bool dragMoved = false;
@@ -1371,9 +1377,12 @@ void CalcLayout() {
   g.lay.toolBtn = R(g.lay.folderEd.right + gap, y + (ctrl - sq) / 2, sq, sq);
   g.lay.folderBtn = R(g.lay.toolBtn.right + gap, y + (ctrl - sq) / 2, sq, sq);
   y += ctrl + S(14);
-  g.lay.bodyLbl = R(x, y, innerW, S(14));
+  g.lay.bodyLbl = R(x, y, Max(S(40), innerW - S(42)), S(14));
+  g.lay.bodyLock = R(x + innerW - S(36), y - S(3), S(36), S(20));
   y += S(17);
   g.lay.bodyEd = R(x, y, innerW, Max(RowH(), g.lay.detailCard.bottom - S(13) - y));
+  g.lay.bodyScroll = R(g.lay.bodyEd.right - S(8) - S(6), g.lay.bodyEd.top + S(4), S(6),
+                       Max(S(12), g.lay.bodyEd.bottom - g.lay.bodyEd.top - S(8)));
 
   int ew = TextW(dc, Tr(StrAddTheme)) + S(52);
   int eh = S(34);
@@ -1431,6 +1440,80 @@ void ScrollToThumbY(int y) {
   InvalidateAll();
 }
 
+int BodyLineH() {
+  if (!g.bodyEd || !g.font) return S(16);
+  HDC dc = GetDC(g.bodyEd);
+  HFONT old = static_cast<HFONT>(SelectObject(dc, g.font));
+  TEXTMETRICW tm{};
+  GetTextMetricsW(dc, &tm);
+  SelectObject(dc, old);
+  ReleaseDC(g.bodyEd, dc);
+  return Max(1, tm.tmHeight + tm.tmExternalLeading);
+}
+
+int BodyTotalLines() {
+  if (!g.bodyEd) return 0;
+  return static_cast<int>(SendMessageW(g.bodyEd, EM_GETLINECOUNT, 0, 0));
+}
+
+int BodyVisibleLines() {
+  if (!g.bodyEd) return 1;
+  RECT fr{};
+  SendMessageW(g.bodyEd, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&fr));
+  int h = fr.bottom - fr.top;
+  if (h <= 0) {
+    RECT c{};
+    GetClientRect(g.bodyEd, &c);
+    h = c.bottom - c.top;
+  }
+  return Max(1, h / BodyLineH());
+}
+
+int BodyFirstLine() {
+  if (!g.bodyEd) return 0;
+  return static_cast<int>(SendMessageW(g.bodyEd, EM_GETFIRSTVISIBLELINE, 0, 0));
+}
+
+bool BodyOverflow() { return BodyTotalLines() > BodyVisibleLines(); }
+
+int BodyThumbH() {
+  int vis = BodyVisibleLines();
+  int total = BodyTotalLines();
+  if (total <= vis) return 0;
+  int trackH = g.lay.bodyScroll.bottom - g.lay.bodyScroll.top;
+  if (trackH <= 0) return 0;
+  return Min(trackH, Max(S(28), MulDiv(vis, trackH, total)));
+}
+
+int BodyThumbTop() {
+  int th = BodyThumbH();
+  if (th <= 0) return g.lay.bodyScroll.top;
+  int trackH = g.lay.bodyScroll.bottom - g.lay.bodyScroll.top;
+  int maxFirst = Max(1, BodyTotalLines() - BodyVisibleLines());
+  int rel = MulDiv(BodyFirstLine(), Max(0, trackH - th), maxFirst);
+  if (rel < 0) rel = 0;
+  if (rel > trackH - th) rel = trackH - th;
+  return g.lay.bodyScroll.top + rel;
+}
+
+void BodyScrollBy(int lines) {
+  if (!g.bodyEd || lines == 0) return;
+  SendMessageW(g.bodyEd, EM_LINESCROLL, 0, lines);
+  InvalidateAll();
+}
+
+void BodyScrollToY(int y) {
+  int th = BodyThumbH();
+  if (th <= 0) return;
+  int trackH = g.lay.bodyScroll.bottom - g.lay.bodyScroll.top;
+  int maxFirst = Max(0, BodyTotalLines() - BodyVisibleLines());
+  int rel = y - g.bodySbGrab - g.lay.bodyScroll.top;
+  int target = MulDiv(rel, maxFirst, Max(1, trackH - th));
+  if (target < 0) target = 0;
+  if (target > maxFirst) target = maxFirst;
+  BodyScrollBy(target - BodyFirstLine());
+}
+
 Geom GeomOf(HDC dc, int idx);
 void PlaceRename();
 void LoadDetail();
@@ -1460,7 +1543,8 @@ void PlaceChildren() {
     int ih = Max(1, t.bottom - t.top - py * 2);
     MoveWindow(g.titleEd, t.left + px, t.top + py, Max(1, t.right - t.left - px * 2), ih, TRUE);
     MoveWindow(g.folderEd, f.left + px, f.top + py, Max(1, f.right - f.left - px * 2), ih, TRUE);
-    MoveWindow(g.bodyEd, b.left + px, b.top + py, Max(1, b.right - b.left - px * 2),
+    int bodyRight = (b.right - g.lay.bodyScroll.left) + S(6);
+    MoveWindow(g.bodyEd, b.left + px, b.top + py, Max(1, b.right - b.left - px - bodyRight),
                Max(1, b.bottom - b.top - py * 2), TRUE);
   }
   PlaceRename();
@@ -1629,6 +1713,19 @@ Hit HitTest(POINT pt) {
                                                        : HitKind::ScrollTrack;
     return h;
   }
+  if (g.sel && Find(g.sel)) {
+    if (BodyOverflow() && PtInRect(&g.lay.bodyScroll, pt)) {
+      int th = BodyThumbH();
+      int top = BodyThumbTop();
+      h.kind = (th > 0 && pt.y >= top && pt.y < top + th) ? HitKind::BodyThumb
+                                                         : HitKind::BodyTrack;
+      return h;
+    }
+    if (PtInRect(&g.lay.bodyLock, pt)) {
+      h.kind = HitKind::BodyLock;
+      return h;
+    }
+  }
   if (g.lay.folderBtn.bottom > g.lay.folderBtn.top && PtInRect(&g.lay.folderBtn, pt) &&
       g.sel && Find(g.sel)) {
     h.kind = HitKind::FolderBtn;
@@ -1671,6 +1768,8 @@ Hit HitTest(POINT pt) {
 
 void LoadDetail() {
   g.suppress = true;
+  g.bodyLocked = true;
+  if (g.bodyEd) SendMessageW(g.bodyEd, EM_SETREADONLY, TRUE, 0);
   Node* n = Find(g.sel);
   if (!n) {
     SetWindowTextW(g.titleEd, L"");
@@ -1704,6 +1803,22 @@ void CommitDetail() {
   Relayout();
   InvalidateAll();
   g.committing = false;
+}
+
+void SetBodyLocked(bool locked) {
+  if (!g.bodyEd) return;
+  g.bodyLocked = locked;
+  if (locked) {
+    CommitDetail();
+    SendMessageW(g.bodyEd, EM_SETREADONLY, TRUE, 0);
+    if (GetFocus() == g.bodyEd) SetFocus(g.hwnd);
+  } else {
+    SendMessageW(g.bodyEd, EM_SETREADONLY, FALSE, 0);
+    SetFocus(g.bodyEd);
+    SendMessageW(g.bodyEd, EM_SETSEL, 0, -1);
+    SendMessageW(g.bodyEd, EM_SCROLLCARET, 0, 0);
+  }
+  InvalidateAll();
 }
 
 void SelectNode(uint32_t id, bool clear) {
@@ -2879,6 +2994,18 @@ void DrawPencil(HDC dc, RECT rc, HPEN pen) {
   Poly(dc, pen, rc, xy, 6);
 }
 
+void DrawLock(HDC dc, RECT rc, HPEN pen, bool closed) {
+  const int body[] = {4, 8, 12, 8, 12, 14, 4, 14, 4, 8};
+  Poly(dc, pen, rc, body, 5);
+  if (closed) {
+    const int sh[] = {5, 8, 5, 5, 7, 3, 9, 3, 11, 5, 11, 8};
+    Poly(dc, pen, rc, sh, 6);
+  } else {
+    const int sh[] = {5, 8, 5, 5, 7, 3, 11, 3, 13, 5, 13, 7};
+    Poly(dc, pen, rc, sh, 6);
+  }
+}
+
 void DrawFolder(HDC dc, RECT rc, HPEN pen) {
   const int tab[] = {2, 6, 2, 4, 7, 4, 9, 6};
   const int body[] = {2, 6, 14, 6, 14, 13, 2, 13, 2, 6};
@@ -3156,6 +3283,22 @@ void PaintAll(HDC dc, const RECT& client) {
     bool toolHot = g.hot.kind == HitKind::ToolBtn;
     if (toolHot) RoundFill(dc, g.lay.toolBtn, g.brHover, g.penNull, btnRad);
     DrawRun(dc, IconBox(g.lay.toolBtn), toolHot ? g.penText : g.penMuted);
+    bool lockHot = g.hot.kind == HitKind::BodyLock;
+    if (g.bodyLocked) {
+      RoundFill(dc, g.lay.bodyLock, g.brHover, lockHot ? g.penLine : g.penNull, S(10));
+      DrawLock(dc, IconBox(g.lay.bodyLock), g.penMuted, true);
+    } else {
+      RoundFill(dc, g.lay.bodyLock, g.brAccent, g.penNull, S(10));
+      DrawLock(dc, IconBox(g.lay.bodyLock), g.penWhite, false);
+    }
+    if (BodyOverflow()) {
+      int th = BodyThumbH();
+      if (th > 0) {
+        int top = BodyThumbTop();
+        RECT tb{g.lay.bodyScroll.left, top, g.lay.bodyScroll.right, top + th};
+        RoundFill(dc, tb, g.brScroll, g.penNull, S(6));
+      }
+    }
   }
 }
 
@@ -4223,6 +4366,19 @@ void OnClick(Hit h, POINT pt) {
       InvalidateAll();
       return;
     }
+    case HitKind::BodyThumb:
+      g.bodySbDrag = true;
+      g.bodySbGrab = pt.y - BodyThumbTop();
+      SetCapture(g.hwnd);
+      return;
+    case HitKind::BodyTrack: {
+      int dir = (pt.y < BodyThumbTop()) ? -1 : 1;
+      BodyScrollBy(dir * Max(1, BodyVisibleLines() - 1));
+      return;
+    }
+    case HitKind::BodyLock:
+      SetBodyLocked(!g.bodyLocked);
+      return;
     case HitKind::MoreBtn: ShowMoreMenu(); return;
     case HitKind::FilterBtn: ShowFilterMenu(); return;
     case HitKind::Empty:
@@ -4294,6 +4450,14 @@ LRESULT CALLBACK SubEdit(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR
       SetFocus(g.hwnd);
       return 0;
     }
+  }
+  if (h == g.bodyEd &&
+      (m == WM_KEYDOWN || m == WM_KEYUP || m == WM_CHAR || m == WM_MOUSEWHEEL ||
+       m == WM_VSCROLL || m == WM_HSCROLL || m == WM_LBUTTONUP || m == WM_PASTE ||
+       m == WM_CUT || m == WM_UNDO)) {
+    LRESULT r = DefSubclassProc(h, m, w, l);
+    if (g.hwnd) InvalidateRect(g.hwnd, nullptr, FALSE);
+    return r;
   }
   return DefSubclassProc(h, m, w, l);
 }
@@ -4594,6 +4758,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         SetWindowSubclass(h, SubEdit, 1, 0);
         SendMessageW(h, EM_SETLIMITTEXT, 100000, 0);
       }
+      SendMessageW(g.bodyEd, EM_SETREADONLY, TRUE, 0);
       SendMessageW(g.titleEd, WM_SETFONT, reinterpret_cast<WPARAM>(g.fontTitle), TRUE);
       SkinNativeControls();
       SendMessageW(g.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(Tr(StrSearch)));
@@ -4715,6 +4880,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       SetBkColor(reinterpret_cast<HDC>(wParam), kField);
       return reinterpret_cast<LRESULT>(g.brField);
     }
+    case WM_CTLCOLORSTATIC: {
+      if (reinterpret_cast<HWND>(lParam) == g.bodyEd) {
+        SetTextColor(reinterpret_cast<HDC>(wParam), kText);
+        SetBkColor(reinterpret_cast<HDC>(wParam), kField);
+        return reinterpret_cast<LRESULT>(g.brField);
+      }
+      break;
+    }
     case WM_COMMAND: {
       HWND from = reinterpret_cast<HWND>(lParam);
       if (HIWORD(wParam) == EN_CHANGE && from == g.search && !g.suppress) {
@@ -4723,6 +4896,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g.scrollY = 0;
         Rebuild();
         Relayout();
+        InvalidateAll();
+      } else if (HIWORD(wParam) == EN_CHANGE && from == g.bodyEd && !g.suppress) {
         InvalidateAll();
       } else if (HIWORD(wParam) == EN_KILLFOCUS &&
                  (from == g.titleEd || from == g.folderEd || from == g.bodyEd)) {
@@ -4741,7 +4916,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             h.kind == HitKind::FilterBtn || h.kind == HitKind::Empty || h.kind == HitKind::Add ||
             h.kind == HitKind::Rename || h.kind == HitKind::Status ||
             h.kind == HitKind::Folder || h.kind == HitKind::FolderBtn ||
-            h.kind == HitKind::ToolBtn ||
+            h.kind == HitKind::ToolBtn || h.kind == HitKind::BodyLock ||
+            h.kind == HitKind::BodyThumb || h.kind == HitKind::BodyTrack ||
             h.kind == HitKind::Arrow || h.kind == HitKind::Head) {
           cur = IDC_HAND;
         }
@@ -4754,6 +4930,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
       if (g.sbDrag) {
         ScrollToThumbY(pt.y);
+        return 0;
+      }
+      if (g.bodySbDrag) {
+        BodyScrollToY(pt.y);
         return 0;
       }
       if (g.dragging) {
@@ -4805,6 +4985,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       return 0;
     }
     case WM_LBUTTONUP:
+      if (g.bodySbDrag) {
+        g.bodySbDrag = false;
+        if (GetCapture() == hwnd) ReleaseCapture();
+        InvalidateAll();
+        return 0;
+      }
       if (g.sbDrag) {
         g.sbDrag = false;
         if (GetCapture() == hwnd) ReleaseCapture();
@@ -4849,8 +5035,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         int delta = GET_WHEEL_DELTA_WPARAM(wParam);
         g.scrollY -= (delta / WHEEL_DELTA) * RowH() * 3;
         ClampScroll();
-              PlaceRename();
+        PlaceRename();
         InvalidateAll();
+        return 0;
+      }
+      if (g.sel && Find(g.sel) && PtInRect(&g.lay.bodyEd, pt)) {
+        BodyScrollBy(-(GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA) * 3);
         return 0;
       }
       break;
